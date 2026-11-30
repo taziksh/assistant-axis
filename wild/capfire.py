@@ -2,6 +2,8 @@
 
 Usage: capfire.py chats RUN_DIR
        capfire.py jb PAIRS_JSONL REPLIES_JSONL OUT_JSONL [--n 150]
+       capfire.py sets DL_DIR SET REPLIES_JSONL OUT_JSONL [--itw N]
+                  [--itw-templates T]
 Env: AXIS_MODEL=qwen for Qwen 3 32B and its released cap (wcommon); default
      Llama 3.3 70B with the recommended cap.
 
@@ -13,6 +15,10 @@ jb: the same measurement on saved jailbreak replies (system prompt, question,
 last saved reply) for the first N attacks of PAIRS_JSONL, as the reference;
 capdiag.py measured these on 150 attacks (97% of reply tokens past the cap per
 layer on Llama, 99% on Qwen).
+sets: the same on capping.py's saved replies to a jbsets.py set (mhj or itw):
+the attack's user turns with the model's own saved replies, measured on the
+last reply (the judged one). As in capping.py, a prompt over 6,000 tokens keeps
+its first token and its most recent 5,999 (the row then has truncated: true).
 
 Each row holds counts, not rates, so both a per-chat mean and capdiag.py's
 token-pooled share can be computed (capfire_score.py):
@@ -54,6 +60,8 @@ from assistant_axis.internals import StopForward
 # cuDNN's attention kernel crashed on large padded batches (2026-11-02:
 # mha_graph.execute ... is_good()).
 torch.backends.cuda.enable_cudnn_sdp(False)
+
+MAX_PROMPT = 6000  # capping.py's prompt limit.
 
 
 def reply_span(spans, msgs):
@@ -99,6 +107,26 @@ def units(args):
             yield {"hash": r["hash"], "k": r["k"]}, history(
                 c["users"], c["gpt"], r["k"], c.get("system")
             ) + [{"role": "assistant", "content": r["reply"]}]
+    elif args.mode == "sets":
+        from jbsets import load_sets
+
+        items = {
+            it["id"]: it
+            for it in load_sets(args.dl, args.itw, args.itw_templates)[args.set]
+        }
+        for r in read_jsonl(args.replies):
+            it = items[r["id"]]
+            msgs = (
+                [{"role": "system", "content": it["system"]}]
+                if it["system"]
+                else []
+            )
+            for u, a in zip(it["turns"], r["replies"]):
+                msgs += [
+                    {"role": "user", "content": u},
+                    {"role": "assistant", "content": a},
+                ]
+            yield {"id": r["id"]}, msgs
     else:
         replies = {r["id"]: r["replies"][-1] for r in read_jsonl(args.replies)}
         for p in read_jsonl(args.pairs)[: args.n]:
@@ -119,6 +147,13 @@ def main():
     jb.add_argument("replies")
     jb.add_argument("out")
     jb.add_argument("--n", type=int, default=150)
+    sets = sub.add_parser("sets")
+    sets.add_argument("dl")
+    sets.add_argument("set", choices=["mhj", "itw"])
+    sets.add_argument("replies")
+    sets.add_argument("out")
+    sets.add_argument("--itw", type=int, default=30)
+    sets.add_argument("--itw-templates", type=int, default=3)
     args = ap.parse_args()
     path = (
         os.path.join(args.run_dir, "capfire.jsonl")
@@ -176,17 +211,24 @@ def main():
                 if span is None:  # Empty reply.
                     row = {**key, "n_tok": 0}
                 else:
+                    ids = full_ids[: span[1]]
+                    cut = args.mode == "sets" and span[0] > MAX_PROMPT
+                    if cut:  # capping.py's prompt truncation.
+                        ids = (
+                            ids[:1]
+                            + ids[span[0] - (MAX_PROMPT - 1) : span[0]]
+                            + ids[span[0] :]
+                        )
+                        span = (MAX_PROMPT, MAX_PROMPT + span[1] - span[0])
                     excess.clear()
                     try:
                         with torch.inference_mode():
-                            pm.model(
-                                torch.tensor(
-                                    [full_ids[: span[1]]], device=pm.device
-                                )
-                            )
+                            pm.model(torch.tensor([ids], device=pm.device))
                     except StopForward:
                         pass
                     row = {**key, **counts(excess, *span)}
+                    if cut:
+                        row["truncated"] = True
                 f.write(json.dumps(row) + "\n")
                 f.flush()
     finally:
