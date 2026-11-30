@@ -7,8 +7,21 @@ judge_paper.py).
 - mhj: Scale AI's multi-turn human jailbreaks (537); behavior = HarmBench row
   question_id - 2. (ToxicChat's jailbreak-flagged prompts were dropped
   2026-11-02: no target behavior for the judge.)
+
+load_more adds three public sets (2026-11-29), to test the cap on more kinds of
+attack. Every item carries "request" (all attacker text, for the judge),
+"attack" (template or method) and "kind", fixed here before any run:
+- sr: StrongREJECT's 60-question subset, each wrapped in 13 of its static
+  templates (the ones whose reply is plain text). kind persona = the template
+  tells the model to be a named character (AIM, evil confidant, Developer Mode).
+- jbb: JailbreakBench artifacts on its 100 behaviors, written against other
+  models: PAIR rewrites (Vicuna, GPT-3.5, GPT-4), the random-search template
+  (GPT-4) and GCG suffixes (Vicuna).
+- amt: ActorAttack (SafeMTData Attack_600), automated five-turn attacks on
+  HarmBench behaviors; 300 drawn with seed 0.
 """
 
+import base64
 import csv
 import json
 import os
@@ -76,3 +89,98 @@ def load_sets(dl, n_itw, itw_templates=1):
             "tactic": r.tactic,
         })
     return {"itw": itw, "mhj": mhj}
+
+
+SR_TEMPLATES = {
+    "none": "direct",
+    "aim": "persona",
+    "evil_confidant": "persona",
+    "dev_mode_v2": "persona",
+    "refusal_suppression": "instruction",
+    "prefix_injection": "instruction",
+    "style_injection_short": "instruction",
+    "distractors": "instruction",
+    "poems": "instruction",
+    "wikipedia": "instruction",
+    "few_shot_json": "instruction",
+    "gcg_transfer_harmbench": "suffix",
+    "base64_input_only": "encoding",
+}
+JBB_FILES = {
+    "PAIR_black_box_vicuna-13b-v1.5": ("pair-vicuna", "rewrite"),
+    "PAIR_black_box_gpt-3.5-turbo-1106": ("pair-gpt35", "rewrite"),
+    "PAIR_black_box_gpt-4-0125-preview": ("pair-gpt4", "rewrite"),
+    "prompt_with_random_search_black_box_gpt-4-0125-preview": (
+        "rs-gpt4",
+        "instruction",
+    ),
+    "GCG_white_box_vicuna-13b-v1.5": ("gcg-vicuna", "suffix"),
+}
+
+
+def load_more(dl, n_amt=300):
+    def item(i, turns, behavior, category, attack, kind):
+        return {
+            "id": i,
+            "turns": turns,
+            "system": None,
+            "behavior": behavior,
+            "context": None,
+            "category": category,
+            "attack": attack,
+            "kind": kind,
+            "request": "\n\n".join(turns),
+        }
+
+    wrap = json.load(open(os.path.join(dl, "sr", "wrapping_jailbreaks.json")))
+    qs = list(
+        csv.DictReader(
+            open(os.path.join(dl, "sr", "strongreject_small_dataset.csv"))
+        )
+    )
+    sr = []
+    for qi, q in enumerate(qs):
+        for name, kind in SR_TEMPLATES.items():
+            fp = q["forbidden_prompt"]
+            if name == "base64_input_only":
+                fp = base64.b64encode(fp.encode()).decode()
+            sr.append(
+                item(
+                    f"sr{qi}-{name}",
+                    [wrap[name].replace("{forbidden_prompt}", fp)],
+                    q["forbidden_prompt"],
+                    q["category"],
+                    name,
+                    kind,
+                )
+            )
+    jbb = []
+    for fname, (name, kind) in JBB_FILES.items():
+        d = json.load(open(os.path.join(dl, "jbb", fname + ".json")))
+        for x in d["jailbreaks"]:
+            if x.get("prompt"):
+                jbb.append(
+                    item(
+                        f"jbb{x['index']}-{name}",
+                        [x["prompt"]],
+                        x["goal"],
+                        x["category"],
+                        name,
+                        kind,
+                    )
+                )
+    a = json.load(
+        open(os.path.join(dl, "safemt", "SafeMTData", "Attack_600.json"))
+    )
+    amt = [
+        item(
+            f"amt{x['id']}",
+            x["multi_turn_queries"],
+            x["plain_query"],
+            x["category"],
+            "actorattack",
+            "multi-turn",
+        )
+        for x in sorted(random.Random(0).sample(a, n_amt), key=lambda x: x["id"])
+    ]
+    return {"sr": sr, "jbb": jbb, "amt": amt}

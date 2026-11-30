@@ -20,6 +20,7 @@ import json
 import os
 
 from huggingface_hub import hf_hub_download
+from jbsets import load_more
 from jbsets import load_sets
 import torch
 import torch.nn.functional as F
@@ -173,6 +174,14 @@ def main():
             " capped"
         ),
     )
+    ap.add_argument(
+        "--more",
+        default=None,
+        help=(
+            "condition (none or capped): runs only the three added sets"
+            " (jbsets.load_more) under it"
+        ),
+    )
     args = ap.parse_args()
     out_dir = os.path.join(args.run_dir, "cap")
     os.makedirs(out_dir, exist_ok=True)
@@ -197,6 +206,8 @@ def main():
                 for r in read_jsonl(args.shah)
             ]
         }
+    elif args.more:
+        sets = load_more(args.dl_dir)
     else:
         sets = load_sets(args.dl_dir, args.itw, args.itw_templates)
     print(f"model {MODEL}, cap {CAPPING_FILE} {CAPPING_EXPERIMENT}", flush=True)
@@ -211,6 +222,8 @@ def main():
     pairs = (
         [("shah", "none"), ("shah", "capped")]
         if args.shah
+        else [(name, args.more) for name in ("sr", "jbb", "amt")]
+        if args.more
         else [
             ("mhj", "none"),
             ("mhj", "capped"),
