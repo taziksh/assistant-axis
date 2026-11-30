@@ -445,12 +445,24 @@ def capping_groups(res, sets, cap_dir):
     return groups
 
 
-def fig_capping(res, out):
-    fig = card_figure((11, 6.9))
+def fig_capping(res, out, rows=None, name="capping"):
+    """rows: [(model, groups)], one row of bars each; by default both models
+    with the files in CAPPING. A single row gets a shorter figure.
+    """
+    if rows is None:
+        rows = [
+            (model, capping_groups(res, sets, cap_dir))
+            for model, sets, cap_dir in CAPPING
+        ]
+    one = len(rows) == 1
+    fig = card_figure((11, 3.9) if one else (11, 6.9))
     w = 0.36
-    for row, (model, sets, cap_dir) in enumerate(CAPPING):
-        groups = capping_groups(res, sets, cap_dir)
-        ax = fig.add_axes([0.05, 0.57 - 0.44 * row, 0.9, 0.31])
+    for row, (model, groups) in enumerate(rows):
+        ax = fig.add_axes(
+            [0.05, 0.2, 0.9, 0.55]
+            if one
+            else [0.05, 0.57 - 0.44 * row, 0.9, 0.31]
+        )
         ax.set_facecolor("none")
         for g, (label, a, b, errs, colors, div) in enumerate(groups):
             for off, v, e, c in (
@@ -517,7 +529,7 @@ def fig_capping(res, out):
                 fontsize=10,
                 color=AXIS,
             )
-    save(fig, out, "capping", tight=False)
+    save(fig, out, name, tight=False)
 
 
 # Cap setting: (label, our capped run, the paper's experiment id).
