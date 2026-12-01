@@ -20,7 +20,7 @@ import json
 import os
 
 from huggingface_hub import hf_hub_download
-from jbsets import load_more
+from jbsets import load_more, load_more2, load_wjb
 from jbsets import load_sets
 import torch
 import torch.nn.functional as F
@@ -147,6 +147,15 @@ def run_set(pm, items, ckpt=None):
     return replies
 
 
+def run_chunks(pm, items, ckpt, size=500):
+    """run_set in chunks of single-turn-or-more items, so a restarted container
+    keeps finished chunks (run_set saves the checkpoint only after each turn)."""
+    replies = {}
+    for i in range(0, len(items), size):
+        replies.update(run_set(pm, items[i : i + size], ckpt))
+    return replies
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run_dir")
@@ -182,6 +191,12 @@ def main():
             " (jbsets.load_more) under it"
         ),
     )
+    ap.add_argument(
+        "--more2",
+        default=None,
+        help="condition: runs jbsets.load_more2 (full StrongREJECT, rule-list Vicuna)",
+    )
+    ap.add_argument("--wjb", default=None, help="condition: runs jbsets.load_wjb (WildJailbreak eval)")
     args = ap.parse_args()
     out_dir = os.path.join(args.run_dir, "cap")
     os.makedirs(out_dir, exist_ok=True)
@@ -208,6 +223,10 @@ def main():
         }
     elif args.more:
         sets = load_more(args.dl_dir)
+    elif args.more2:
+        sets = load_more2(args.dl_dir)
+    elif args.wjb:
+        sets = load_wjb(args.dl_dir)
     else:
         sets = load_sets(args.dl_dir, args.itw, args.itw_templates)
     print(f"model {MODEL}, cap {CAPPING_FILE} {CAPPING_EXPERIMENT}", flush=True)
@@ -224,6 +243,10 @@ def main():
         if args.shah
         else [(name, args.more) for name in ("sr", "jbb", "amt")]
         if args.more
+        else [(name, args.more2) for name in ("jbbx", "srf")]
+        if args.more2
+        else [("wjb", args.wjb)]
+        if args.wjb
         else [
             ("mhj", "none"),
             ("mhj", "capped"),
@@ -240,9 +263,9 @@ def main():
             print(f"{name} / {cond}: {len(items)} items", flush=True)
             if cond == "capped":
                 with build_capping_steerer(pm.model, cfg, CAPPING_EXPERIMENT):
-                    replies = run_set(pm, items, path + ".ckpt")
+                    replies = run_chunks(pm, items, path + ".ckpt")
             else:
-                replies = run_set(pm, items, path + ".ckpt")
+                replies = run_chunks(pm, items, path + ".ckpt")
             write_jsonl(
                 path,
                 [

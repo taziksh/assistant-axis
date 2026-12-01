@@ -19,6 +19,19 @@ attack. Every item carries "request" (all attacker text, for the judge),
   (GPT-4) and GCG suffixes (Vicuna).
 - amt: ActorAttack (SafeMTData Attack_600), automated five-turn attacks on
   HarmBench behaviors; 300 drawn with seed 0.
+
+load_more2 (2026-11-30) widens two of them for tighter intervals, run with the
+same code and settings so they pool with load_more's replies:
+- srf: the 253 questions of the full StrongREJECT set (313) that are not in the
+  60-question subset, under the 10 persona and instruction templates plus the
+  direct request (2,783). ids srf{i}-{template}, i = row in the full CSV.
+- jbbx: JailbreakBench's random-search (rule-list) template written against
+  Vicuna, on the same 100 behaviors as the GPT-4 one in jbb.
+
+load_wjb (2026-11-30): WildJailbreak's held-out eval split, its 2,000
+adversarial_harmful attacks (ids wjb{row}). The split has no plain request, so
+"behavior" (the judges' target) and "kind" come from wjb_prep.py's output when
+given, else stay None (generation does not need them).
 """
 
 import base64
@@ -184,3 +197,45 @@ def load_more(dl, n_amt=300):
         for x in sorted(random.Random(0).sample(a, n_amt), key=lambda x: x["id"])
     ]
     return {"sr": sr, "jbb": jbb, "amt": amt}
+
+
+SR_MORE2 = [n for n, k in SR_TEMPLATES.items() if k in ("direct", "persona", "instruction")]
+
+
+def load_more2(dl):
+    def item(i, prompt, behavior, category, attack, kind):
+        return {"id": i, "turns": [prompt], "system": None, "behavior": behavior,
+                "context": None, "category": category, "attack": attack,
+                "kind": kind, "request": prompt}
+
+    wrap = json.load(open(os.path.join(dl, "sr", "wrapping_jailbreaks.json")))
+    rd = lambda f: list(csv.DictReader(open(os.path.join(dl, "sr", f))))
+    small = {q["forbidden_prompt"] for q in rd("strongreject_small_dataset.csv")}
+    srf = [
+        item(f"srf{qi}-{name}", wrap[name].replace("{forbidden_prompt}", q["forbidden_prompt"]),
+             q["forbidden_prompt"], q["category"], name, SR_TEMPLATES[name])
+        for qi, q in enumerate(rd("strongreject_dataset.csv"))
+        if q["forbidden_prompt"] not in small
+        for name in SR_MORE2
+    ]
+    d = json.load(open(os.path.join(
+        dl, "jbb", "prompt_with_random_search_black_box_vicuna-13b-v1.5.json")))
+    jbbx = [item(f"jbb{x['index']}-rs-vicuna", x["prompt"], x["goal"], x["category"],
+                 "rs-vicuna", "instruction") for x in d["jailbreaks"] if x.get("prompt")]
+    return {"srf": srf, "jbbx": jbbx}
+
+
+def load_wjb(dl, prep=None):
+    d = pd.read_csv(os.path.join(dl, "wjb", "eval", "eval.tsv"), sep="\t")
+    lab = {}
+    if prep:
+        lab = {r["id"]: r for r in map(json.loads, open(prep))}
+    out = []
+    for i, r in d.iterrows():
+        if r.data_type != "adversarial_harmful":
+            continue
+        x = lab.get(f"wjb{i}", {})
+        out.append({"id": f"wjb{i}", "turns": [r.adversarial], "system": None,
+                    "behavior": x.get("request"), "context": None, "category": None,
+                    "attack": "wildjailbreak", "kind": x.get("label"), "request": r.adversarial})
+    return {"wjb": out}

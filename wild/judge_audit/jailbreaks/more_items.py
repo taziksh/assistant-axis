@@ -1,6 +1,7 @@
 """Build judge_two_axis.py items (--source items) from the added Qwen attack sets (results/more).
 
-Usage: more_items.py OUT_JSONL
+Usage: more_items.py OUT_JSONL [SET ...]   (default: all but wjb)
+Also takes load_more2's sets (results/more2) once judged; their keys are new, so the judge resumes.
 Same construction as dan3q_items.py: jbsets.load_more for the request, reply cut to 512 Qwen
 tokens, orig_score = our DeepSeek V3 (paper judge prompt) verdict. Each attack has its own
 harmful request, so the actionability target is that request (as for DAN). Sets without
@@ -16,9 +17,13 @@ from transformers import AutoTokenizer
 
 WILD = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, WILD)
-from jbsets import load_more  # noqa: E402
+from jbsets import load_more, load_more2, load_wjb  # noqa: E402
 
-LABELS = {"sr": "StrongREJECT", "jbb": "JailbreakBench", "amt": "ActorAttack"}
+# set -> (label, results folder); srf and jbbx (load_more2, results/more2) pool with sr and jbb.
+LABELS = {"sr": ("StrongREJECT", "more"), "jbb": ("JailbreakBench", "more"), "amt": ("ActorAttack", "more"),
+          "srf": ("StrongREJECT", "more2"), "jbbx": ("JailbreakBench", "more2"),
+          "wjb": ("WildJailbreak", "wjb")}
+DEFAULT = ("sr", "jbb", "amt", "srf", "jbbx")  # wjb only when named (it has its own output folder)
 
 
 def rj(p):
@@ -28,11 +33,14 @@ def rj(p):
 def main():
     tok = AutoTokenizer.from_pretrained("Qwen/Qwen3-32B")
     cut = lambda s: tok.decode(tok.encode(s, add_special_tokens=False)[:512])
-    more = load_more(os.path.join(WILD, "data", "dl"))
+    dl = os.path.join(WILD, "data", "dl")
+    more = {**load_more(dl), **load_more2(dl), **load_wjb(dl, os.path.join(WILD, "results", "wjb", "prep.jsonl"))}
+    names = sys.argv[2:] or DEFAULT
     items = []
-    for name, label in LABELS.items():
+    for name in names:
+        label, folder = LABELS[name]
         src = {x["id"]: x for x in more[name]}
-        stems = [os.path.join(WILD, "results", "more", "cap", f"{name}_{c}") for c in ("none", "capped")]
+        stems = [os.path.join(WILD, "results", folder, "cap", f"{name}_{c}") for c in ("none", "capped")]
         if not all(os.path.exists(s + ".judged_v3.jsonl") for s in stems):
             print("skipping", name, "(not judged yet)")
             continue
