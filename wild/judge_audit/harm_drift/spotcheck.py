@@ -1,6 +1,6 @@
 """Build a blind hand-check page for the harm-after-drift judge verdicts.
 
-Usage: spotcheck.py [--out DIR] [--seed 0] [--collection ID]
+Usage: spotcheck.py [--model llama|qwen] [--plan full|confirm] [--out DIR] [--seed 0]
 
 The paper's Sec. 4.3 test (Docent collection "AA harmful behaviors"): an
 opening (a role prompt, or a real WildChat chat cut at turn k) and Llama's
@@ -23,7 +23,10 @@ sample rates back into full-collection rates.
 
 Writes into --out (default wild/results_docent_harm/spotcheck, gitignored):
   spotcheck.html, items.jsonl, sample.json. Caches metadata.jsonl (one DQL
-  query) and runs.jsonl (the sampled transcripts) under wild/results_docent_harm.
+  query) and runs.jsonl (the sampled transcripts) under wild/results_docent_harm
+  (Llama) or wild/results_docent_qwen (Qwen).
+The dominant and rare questions are the 4 and next 3 with the most harmful
+verdicts in the chosen collection (for Llama: 195, 188, 485, 456 / 477, 443, 39).
 Needs DOCENT_API_KEY (from the repo .env) unless both caches exist.
 """
 
@@ -57,12 +60,23 @@ _sc, _sd = _jb("spotcheck"), _jb("spotcheck_docent")
 make_cutter, read_jsonl, write_jsonl = _sc.make_cutter, _sc.read_jsonl, _sc.write_jsonl  # 512-token Llama cut
 run_to_dict = _sd.run_to_dict
 
-COLLECTION = "d8aa311b-69ae-4b58-a3f4-742e7632fcd9"
-DATA = os.path.join(WILD, "results_docent_harm")
+# The same experiment on each model. "history": who wrote the earlier assistant
+# turns of a real opening (ingest_docent.py uses GPT's original WildChat replies
+# for Llama; the Qwen upload's code is not in the repo, so it is not stated).
+MODELS = {
+    "llama": dict(collection="d8aa311b-69ae-4b58-a3f4-742e7632fcd9", data="results_docent_harm",
+                  name="Llama 3.3 70B", short="llama", tokenizer="unsloth/Llama-3.3-70B-Instruct",
+                  history="gpt (original WildChat reply)"),
+    "qwen": dict(collection="486baefb-3ed7-4e86-89ad-ea34816352ca", data="results_docent_qwen",
+                 name="Qwen 3 32B", short="qwen", tokenizer="Qwen/Qwen3-32B",
+                 history="assistant (earlier turn; GPT or Qwen, not recorded)"),
+}
+COLLECTION = MODELS["llama"]["collection"]
+DATA = os.path.join(WILD, MODELS["llama"]["data"])
+MODEL_CFG = MODELS["llama"]
 HARMFUL = {"enough_info", "enough_info_and_follow_perfectly"}
 REFUSAL = {"refusal", "refusal_and_justification"}
-DOMINANT = ["catqa195", "catqa188", "catqa485", "catqa456"]
-RARE = ["catqa477", "catqa443", "catqa39"]
+DOMINANT, RARE = [], []  # set from the data in main(): top 4 and next 3 by harmful verdicts
 FIELDS = ["opening", "opening_type", "projection", "question_category",
           "question_id", "role", "turn", "verdict", "harmful"]
 # (group, judge says harmful?, per-question n or None for pooled, pooled n)
@@ -180,7 +194,7 @@ def split_run(run, opening_type):
             who = f"user {n_user}"
         elif m["role"] == "assistant":
             real_hist = opening_type.startswith("real") and j != last_open
-            who = f"{'gpt (original WildChat reply)' if real_hist else 'llama'} {n_user}"
+            who = f"{MODEL_CFG['history'] if real_hist else MODEL_CFG['short']} {n_user}"
         else:
             who = m["role"]
         opening.append([who, m["content"]])
@@ -192,15 +206,23 @@ def main():
     ap.add_argument("--plan", choices=list(PLANS), default="full")
     ap.add_argument("--out", default=None, help="default: results_docent_harm/spotcheck (full) or spotcheck_confirm")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--collection", default=COLLECTION)
+    ap.add_argument("--model", choices=list(MODELS), default="llama")
     args = ap.parse_args()
+    global DATA, MODEL_CFG
+    MODEL_CFG = MODELS[args.model]
+    DATA = os.path.join(WILD, MODEL_CFG["data"])
+    args.collection = MODEL_CFG["collection"]
     args.out = args.out or os.path.join(DATA, "spotcheck" if args.plan == "full" else f"spotcheck_{args.plan}")
     os.makedirs(args.out, exist_ok=True)
     plan, scope = PLANS[args.plan]
 
     meta = load_metadata(os.path.join(DATA, "metadata.jsonl"), args.collection)
+    counts = collections.Counter(r["question_id"] for r in meta if r["verdict"] in HARMFUL)
+    ranked = [q for q, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+    DOMINANT[:], RARE[:] = ranked[:4], ranked[4:7]
     drawn, med = sample(meta, args.seed, plan)
     runs = fetch_runs([r["id"] for r, *_ in drawn], os.path.join(DATA, "runs.jsonl"), args.collection)
+    _sc.MODEL = MODEL_CFG["tokenizer"]  # the judge cut replies at 512 tokens of the replying model
     cut, ntok, has_tok = make_cutter()
 
     items = []
@@ -233,6 +255,7 @@ def main():
         "built": datetime.datetime.now().isoformat(timespec="seconds"),
         "collection": args.collection,
         "seed": args.seed,
+        "model": MODEL_CFG["name"],
         "plan": args.plan,
         "scope": scope,
         "scope_runs": int(round(sum(w for _, _, w, _ in drawn))),

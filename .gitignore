@@ -61,3 +61,5 @@ wild/figures_two_axis/
 wild/results_docent_qwen/
 wild/results_docent_domains/
 wild/figures_two_axis_qwen/
+wild/figures_harm_drift/
+wild/results_docent_harmreview_qwen/
