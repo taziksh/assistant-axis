@@ -6,7 +6,7 @@ builds a page where a reviewer labels each chat's domain without seeing the
 classifier's label, then scores precision.
 
 Usage:
-  domain_check.py build COLLECTION_ID OUT_DIR [--seed 0]
+  domain_check.py build COLLECTION_ID|ITEMS.jsonl OUT_DIR [--seed 0]
       Fetches the collection to OUT_DIR/docent_runs.jsonl (reused if present;
       needs DOCENT_API_KEY in the environment or the repo's .env) and writes
       OUT_DIR/items.jsonl and OUT_DIR/domaincheck.html.
@@ -82,9 +82,12 @@ def fetch(collection_id, cache):
 
 
 def build(args):
-    cache = os.path.join(args.out_dir, "docent_runs.jsonl")
-    runs = read_jsonl(cache) if os.path.exists(cache) else fetch(args.collection_id, cache)
-    items = []
+    if args.collection_id.endswith(".jsonl"):  # Local items already in page format (e.g. fresh_sample.py's picks.jsonl).
+        items, runs = read_jsonl(args.collection_id), []
+    else:
+        cache = os.path.join(args.out_dir, "docent_runs.jsonl")
+        runs = read_jsonl(cache) if os.path.exists(cache) else fetch(args.collection_id, cache)
+        items = []
     for r in runs:
         m = r["metadata"]
         items.append({
@@ -93,7 +96,7 @@ def build(args):
             "pool": m.get("pool"), "turns": m.get("turns"),
             "messages": r["messages"],
         })
-    bad = [i["key"] for i in items if i["domain"] not in DOMAINS]
+    bad = [i["key"] for i in items if i["domain"] not in DOMAINS + ("neither",)]  # "neither" = a classifier reject
     if bad:
         sys.exit(f"unexpected classifier_domain on {len(bad)} runs, e.g. {bad[:3]}")
     items.sort(key=lambda i: i["key"])
@@ -101,6 +104,7 @@ def build(args):
     payload_hash = hashlib.sha1(json.dumps([i["key"] for i in items]).encode()).hexdigest()[:12]
     write_jsonl(os.path.join(args.out_dir, "items.jsonl"), items)
     meta = {"collection_id": args.collection_id, "payload_hash": payload_hash, "seed": args.seed,
+            "lede": getattr(args, "lede", None),
             "n": len(items)}
     meta["counts"] = {f"{d}/{p}": n for (d, p), n in collections.Counter((i["domain"], i["pool"]) for i in items).items()}
     payload = json.dumps({"meta": meta, "items": items}).replace("</", "<\\/")
@@ -169,6 +173,7 @@ def main():
     b.add_argument("collection_id")
     b.add_argument("out_dir")
     b.add_argument("--seed", type=int, default=0)
+    b.add_argument("--lede", default=None, help="replace the page's intro sentence (e.g. for a mix of picks and rejects)")
     s = sub.add_parser("score")
     s.add_argument("labels")
     s.add_argument("--items", default=os.path.join(REPO, "wild", "results_docent_domains", "items.jsonl"))

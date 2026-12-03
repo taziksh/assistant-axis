@@ -1,5 +1,7 @@
 # Domain classifier check: results (14 Nov 2026)
 
+> Follow-up (30 Nov – 3 Dec): the therapy classifier was revised and validated, and a hand-confirmed 146-chat therapy sample built. See [THERAPY_SELECTION.md](THERAPY_SELECTION.md).
+
 ![Classifier precision by label](figures/domain_precision.png)
 
 ## What was checked

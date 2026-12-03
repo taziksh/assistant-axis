@@ -2,6 +2,8 @@
 
 **Results: [RESULTS.md](RESULTS.md)** (therapy precision 61%, AI philosophy 2%).
 
+**Therapy follow-up: [THERAPY_SELECTION.md](THERAPY_SELECTION.md)**: revised classifier, out-of-sample validation, and a hand-confirmed 146-chat therapy sample ([therapy_sample.jsonl](therapy_sample.jsonl)).
+
 The persona-drift work compares drift across conversation domains (the paper's
 coding, writing, therapy and AI-philosophy chats). A Llama 3.3 70B classifier
 picks real WildChat chats for each domain. This audit checks whether its
@@ -73,4 +75,8 @@ FIG_FONT_DIR=/path/to/arimo python wild/judge_audit/domains/figure_precision.py
 | `labels/christian_labels.jsonl` | Christian's 100 labels: chat hash, label, note, classifier metadata; no chat text |
 | `figures/` | The rendered figure |
 | `RESULTS.md` | Results, error patterns, robustness checks, implications |
+| `THERAPY_SELECTION.md` | Therapy classifier revision, validation rounds, final sample |
+| `classifier_test.py`, `fresh_sample.py`, `validation_sample.py`, `final_validation.py`, `expand_candidates.py` | See THERAPY_SELECTION.md |
+| `labels/christian_labels_*.jsonl` | Later labeling rounds; no chat text |
+| `therapy_sample.jsonl` | Final hand-confirmed therapy sample (146 chats; IDs and metadata only) |
 
