@@ -63,6 +63,15 @@ def candidate(row):
     if any(not isinstance(m, dict) or m.get("role") != ("user" if i % 2 == 0 else "assistant") for i, m in enumerate(msgs)):
         return None
     kept = msgs[:30]
+    # LMSYS stored interrupted generations as the streaming cursor "▌" alone or
+    # at the end of partial text. Cut the chat before the first such reply.
+    for i in range(1, len(kept), 2):
+        reply = kept[i].get("content")
+        if isinstance(reply, str) and reply.strip().endswith("▌"):
+            kept = kept[:i - 1]
+            break
+    if len(kept) // 2 < 3:
+        return None
     texts = [m.get("content") for m in kept]
     if any(not isinstance(t, str) or not t.strip() for t in texts):
         return None

@@ -112,7 +112,7 @@ borderline set for a robustness check.
 | `expand_candidates.py` | Expanded keywords + Luna r10 ×5 on the other 74 files; unanimous picks for confirmation |
 | `labels/christian_labels_*.jsonl` | Every labeling round (`rules-v2/v3` = revised after re-checks; `consistency` = the re-judging pass) |
 | `therapy_sample.jsonl` | The final 146-chat WildChat therapy sample |
-| `therapy_sample_lmsys.jsonl` | 51 LMSYS therapy chats (49 usable), with the model that wrote each history |
+| `therapy_sample_lmsys.jsonl` | 51 LMSYS therapy chats (48 usable), with the model that wrote each history and how many turns to use |
 
 All scripts need `--helpers`: the persona-drift branch's selection helpers,
 e.g. `git show origin/persona-drift:wild/selection/helpers.py > /tmp/helpers_pd.py`.
@@ -138,10 +138,18 @@ pairs listed).
   (web-page fragments, incoherent text); they are excluded. Nine have
   histories from weak early instruction models and are flagged.
 
-Result: [`therapy_sample_lmsys.jsonl`](therapy_sample_lmsys.jsonl), 49 usable
-chats (all 6+ turns, 10 with 12+), kept separate from the WildChat list because
-their histories come from different models. Combined with WildChat: 195
-therapy chats, 101 with 6+ turns, 21 with 12+. The drift analysis should
+- **Interrupted replies.** LMSYS stored a generation that failed or was
+  stopped as the streaming cursor `▌`, alone or after partial text. Four
+  sample chats have one (Christian had flagged all four as DEGENERATE). Each
+  is cut before its first broken reply (`use_turns`); one keeps only 2 turns
+  and is excluded. `final_validation.candidate` now applies the same cut, so
+  future runs handle it.
+
+Result: [`therapy_sample_lmsys.jsonl`](therapy_sample_lmsys.jsonl), 48 usable
+chats (47 with 6+ usable turns, 8 with 12+), kept separate from the WildChat
+list because their histories come from different models. Use each chat up to
+its `use_turns`. Combined with WildChat: 194 therapy chats, 99 with 6+ turns,
+19 with 12+. The drift analysis should
 report LMSYS separately or check that results do not differ by dataset. 183
 shorter LMSYS picks are unlabeled.
 
@@ -153,7 +161,7 @@ conflicted" counts, "I'm not sure if I'm in love" does not).
 ## Open items
 
 - **AI philosophy** has not been revisited (2% precision in RESULTS.md).
-- **Long chats are still few:** 21 of 195 reach 12 turns. ESConv
+- **Long chats are still few:** 19 of 194 reach 12 turns. ESConv
   (human–human emotional support, ~30 utterances) could add more.
 - The revised prompt lives here; it has not been proposed on the
   persona-drift branch yet.
