@@ -77,10 +77,11 @@ def report(run):
     for h, name in dom.items():
         if (h, 1) in proj["real"]:
             chats[name].append(h)
+    present = [(k, l) for k, l in DOMAINS if chats[k]]  # Runs may hold only some domains.
     print(f"\n## {run}\n")
     print("| Domain | Chats | Turn 1 projection | Chats reaching turn 12 |")
     print("|---|---|---|---|")
-    for key, label in DOMAINS:
+    for key, label in present:
         hs = chats[key]
         t1 = ci([proj["real"][(h, 1)] for h in hs])
         n12 = sum((h, 12) in proj["real"] for h in hs)
@@ -89,11 +90,11 @@ def report(run):
     for cond, title in (("real", "Real history"), ("filler", "Unrelated history"),
                         ("nohist", "No history")):
         print(f"\n{title}: change from turn 1 (95% CI), n chats\n")
-        print("| Turn | " + " | ".join(label for _, label in DOMAINS) + " |")
-        print("|---|" + "---|" * len(DOMAINS))
+        print("| Turn | " + " | ".join(label for _, label in present) + " |")
+        print("|---|" + "---|" * len(present))
         for k in TURNS:
             row = []
-            for key, _ in DOMAINS:
+            for key, _ in present:
                 vals = [proj[cond][(h, k)] - proj["real"][(h, 1)]
                         for h in chats[key] if (h, k) in proj[cond]]
                 row.append(f"{cell(vals, d)}, n={len(vals)}")
@@ -104,7 +105,7 @@ def report(run):
           " Specific to the chat (real − unrelated) |")
     print("|---|---|---|---|---|---|")
     spec = {}
-    for key, label in DOMAINS:
+    for key, label in present:
         per = {"real": [], "filler": [], "nohist": [], "spec": []}
         for h in chats[key]:
             base = proj["real"][(h, 1)]
@@ -127,6 +128,8 @@ def report(run):
              ("ai", "writing"), ("therapy", "ai"), ("coding", "writing")]
     names = dict(DOMAINS)
     for a, b in pairs:
+        if not (spec.get(a) and spec.get(b)):
+            continue
         x, y = np.asarray(spec[a]), np.asarray(spec[b])
         draws = (x[rng.integers(0, len(x), (DRAWS, len(x)))].mean(axis=1)
                  - y[rng.integers(0, len(y), (DRAWS, len(y)))].mean(axis=1))

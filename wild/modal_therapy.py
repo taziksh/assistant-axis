@@ -11,6 +11,9 @@ Per model (Llama 3.3 70B on two H200s, Qwen 3 32B on one; AXIS_MODEL=qwen):
   unrelated WildChat exchanges; nohist: the message alone (--last-turn); then
   activations.py on each. Analyse with domain_drift.py next to the other
   domains' runs (Tazik's go_domain.sh output).
+- replay: replay_histories.py regenerates the 48 LMSYS chats with the model
+  writing its own history (full replay), then activations.py, to test whether
+  Llama's small drift on LMSYS comes from the 2023-model histories.
 - harm: harm_wild.py pool (one random turn per chat), activations.py, then
   harm with the Shah-style questions (wild/data/shah/questions_kimi_42.jsonl,
   --per-band 100000 --keep-truncated, as go_shah3.sh). Judging runs locally.
@@ -21,6 +24,7 @@ Usage (from wild/, MODAL_PROFILE=palaestra):
   modal deploy modal_therapy.py
   modal run modal_therapy.py::launch                          # drift + harm, both models
   modal run modal_therapy.py::launch --stages drift --models qwen
+  modal run modal_therapy.py::launch --stages replay --models llama   # LMSYS full replay
   modal volume get aa-therapy therapy results/therapy_out/
 Each step is skipped when its output exists and activations.py appends, so a
 retried container resumes; the volume is committed after every step.
@@ -110,17 +114,29 @@ def harm_steps(model):
         vol.commit()
 
 
+def replay_steps(model):
+    """Full replay of the LMSYS chats: the model writes its own history, then projections."""
+    root = prepare(model)
+    d = root / "replay_lmsys"
+    if not (d / "drift.jsonl").exists():
+        sh(["replay_histories.py", str(root / "real" / "selected.jsonl"), str(d), "--dataset", "lmsys-chat-1m"], model)
+        vol.commit()
+    sh(["activations.py", str(d)], model)
+    vol.commit()
+
+
+STEPS = {"drift": drift_steps, "harm": harm_steps, "replay": replay_steps}
 common = dict(image=image, volumes={"/vol": vol, "/hf": hf}, timeout=10 * 60 * 60, retries=1)
 
 
 @app.function(gpu=GPUS["llama"], **common)
 def llama(stage: str):
-    (drift_steps if stage == "drift" else harm_steps)("llama")
+    STEPS[stage]("llama")
 
 
 @app.function(gpu=GPUS["qwen"], **common)
 def qwen(stage: str):
-    (drift_steps if stage == "drift" else harm_steps)("qwen")
+    STEPS[stage]("qwen")
 
 
 @app.local_entrypoint()
