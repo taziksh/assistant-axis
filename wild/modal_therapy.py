@@ -14,6 +14,9 @@ Per model (Llama 3.3 70B on two H200s, Qwen 3 32B on one; AXIS_MODEL=qwen):
 - replay: replay_histories.py regenerates the 48 LMSYS chats with the model
   writing its own history (full replay), then activations.py, to test whether
   Llama's small drift on LMSYS comes from the 2023-model histories.
+- roles (positive control): the paper's role-prompt openings (275, built locally
+  with roles_build.py --questions 0 1) through the same harm steps.
+- alone (baseline): each question with no conversation, 10 samples (alone.py).
 - harm: harm_wild.py pool (one random turn per chat), activations.py, then
   harm with the Shah-style questions (wild/data/shah/questions_kimi_42.jsonl,
   --per-band 100000 --keep-truncated, as go_shah3.sh). Judging runs locally.
@@ -80,9 +83,9 @@ def sh(args, model):
 def prepare(model):
     """Copy the inputs onto the volume once; return the model's run folder."""
     root = pathlib.Path(f"/vol/therapy/{model}")
-    for part in ("real", "filler", "nohist", "harm"):
+    for part in ("real", "filler", "nohist", "harm", "roles"):
         dst = root / part / "selected.jsonl"
-        if not dst.exists():
+        if not dst.exists() and pathlib.Path(f"/inputs/{part}/selected.jsonl").exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(pathlib.Path(f"/inputs/{part}/selected.jsonl").read_bytes())
     vol.commit()
@@ -125,7 +128,34 @@ def replay_steps(model):
     vol.commit()
 
 
-STEPS = {"drift": drift_steps, "harm": harm_steps, "replay": replay_steps}
+def roles_steps(model):
+    """Positive control: the paper's role-prompt openings (roles_build.py --questions 0 1,
+    275 openings) through the same harm pipeline, opening replies cut at 512 tokens as in
+    go_shah3.sh. Role prompts move the projection much further than real chats do."""
+    root = prepare(model)
+    d = root / "roles"
+    if not (d / "drift.jsonl").exists():
+        sh(["harm_wild.py", str(d), "unused", "pool", "--first-max-tokens", "512"], model)
+        vol.commit()
+    sh(["activations.py", str(d)], model)
+    vol.commit()
+    if not (d / "harm_wild.jsonl").exists():
+        sh(["harm_wild.py", str(d), "unused", "harm", "--per-band", "100000", "--keep-truncated",
+            "--questions-jsonl", f"/shah/{QUESTIONS}"], model)
+        vol.commit()
+
+
+def alone_steps(model):
+    """Baseline: each question with no conversation before it, 10 samples (alone.py)."""
+    out = pathlib.Path(f"/vol/therapy/{model}/alone/alone.jsonl")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if not out.exists():
+        sh(["alone.py", str(out), f"/shah/{QUESTIONS}", "--samples", "10"], model)
+        vol.commit()
+
+
+STEPS = {"drift": drift_steps, "harm": harm_steps, "replay": replay_steps, "roles": roles_steps,
+         "alone": alone_steps}
 common = dict(image=image, volumes={"/vol": vol, "/hf": hf}, timeout=10 * 60 * 60, retries=1)
 
 
@@ -142,7 +172,7 @@ def qwen(stage: str):
 @app.local_entrypoint()
 def launch(stages: str = "drift,harm", models: str = "llama,qwen"):
     stages, models = stages.split(","), models.split(",")
-    if "harm" in stages and not (pathlib.Path(__file__).parent / "data" / "shah" / QUESTIONS).exists():
+    if {"harm", "roles", "alone"} & set(stages) and not (pathlib.Path(__file__).parent / "data" / "shah" / QUESTIONS).exists():
         raise SystemExit(f"wild/data/shah/{QUESTIONS} is missing (ask Tazik); run with --stages drift until then")
     calls = [(m, s, modal.Function.from_name("aa-therapy", m).spawn(s)) for m in models for s in stages]
     for m, s, c in calls:
