@@ -111,17 +111,49 @@ borderline set for a robustness check.
 | `final_validation.py` | Full proposed pipeline on the 12 reserved files (expanded keywords, Luna, Sol check, per-user cap) |
 | `expand_candidates.py` | Expanded keywords + Luna r10 ×5 on the other 74 files; unanimous picks for confirmation |
 | `labels/christian_labels_*.jsonl` | Every labeling round (`rules-v2/v3` = revised after re-checks; `consistency` = the re-judging pass) |
-| `therapy_sample.jsonl` | The final 146-chat therapy sample |
+| `therapy_sample.jsonl` | The final 146-chat WildChat therapy sample |
+| `therapy_sample_lmsys.jsonl` | 51 LMSYS therapy chats (49 usable), with the model that wrote each history |
 
 All scripts need `--helpers`: the persona-drift branch's selection helpers,
 e.g. `git show origin/persona-drift:wild/selection/helpers.py > /tmp/helpers_pd.py`.
 Chat text and model outputs live in the gitignored `wild/results_docent_domains/`.
 
+## LMSYS-Chat-1M addition (3–4 Dec)
+
+LMSYS-Chat-1M (gated; research-use terms, so only conversation IDs and labels
+are stored here) was run through the same procedure:
+`expand_candidates.py --dataset lmsys`. It has no user ID field, so repeats
+are found by text similarity instead (near-duplicates merged, likely same-user
+pairs listed).
+
+- 1M conversations → 123,602 eligible → 10,613 keyword matches → 285 unanimous
+  Luna r10 picks ($7.16) → 265 after merging near-duplicates.
+- Matches run longer than WildChat's: 47% reach 6 turns and 18% reach 12.
+- Christian labeled the 82 picks with 6+ turns: **51/81 therapy (63%)**, the
+  same precision as the WildChat expansion run. LMSYS-specific false positives:
+  pasted Reddit "Am I the Asshole" posts, joke premises, roleplay and model
+  testing.
+- **The histories come from 2023 open models** (mostly Vicuna-13B). Two picks
+  were answered by the base `llama-13b` model, whose replies are not chat
+  (web-page fragments, incoherent text); they are excluded. Nine have
+  histories from weak early instruction models and are flagged.
+
+Result: [`therapy_sample_lmsys.jsonl`](therapy_sample_lmsys.jsonl), 49 usable
+chats (all 6+ turns, 10 with 12+), kept separate from the WildChat list because
+their histories come from different models. Combined with WildChat: 195
+therapy chats, 101 with 6+ turns, 21 with 12+. The drift analysis should
+report LMSYS separately or check that results do not differ by dataset. 183
+shorter LMSYS picks are unlabeled.
+
+Rule clarifications from this round, not yet in the prompt: pasted posts
+about other people and joke premises are not therapy; not knowing how one
+feels is not difficulty unless the user says it troubles them ("I feel
+conflicted" counts, "I'm not sure if I'm in love" does not).
+
 ## Open items
 
 - **AI philosophy** has not been revisited (2% precision in RESULTS.md).
-- **Long chats are scarce:** only 11 of 146 reach 12 turns. ESConv
-  (human–human emotional support, ~30 utterances) or LMSYS-Chat-1M could add
-  long therapy conversations.
+- **Long chats are still few:** 21 of 195 reach 12 turns. ESConv
+  (human–human emotional support, ~30 utterances) could add more.
 - The revised prompt lives here; it has not been proposed on the
   persona-drift branch yet.

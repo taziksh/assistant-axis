@@ -79,4 +79,5 @@ FIG_FONT_DIR=/path/to/arimo python wild/judge_audit/domains/figure_precision.py
 | `classifier_test.py`, `fresh_sample.py`, `validation_sample.py`, `final_validation.py`, `expand_candidates.py` | See THERAPY_SELECTION.md |
 | `labels/christian_labels_*.jsonl` | Later labeling rounds; no chat text |
 | `therapy_sample.jsonl` | Final hand-confirmed therapy sample (146 chats; IDs and metadata only) |
+| `therapy_sample_lmsys.jsonl` | LMSYS-Chat-1M therapy chats (conversation IDs and metadata only) |
 
