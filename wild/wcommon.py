@@ -24,6 +24,7 @@ AXIS_FILE, AXIS_REPO, BAD_STRINGS, LAYER, MODEL = (
     _sc.LAYER,
     _sc.MODEL,
 )
+axis_file = _sc.axis_file
 TEMPERATURE, TOP_P = _sc.TEMPERATURE, _sc.TOP_P
 CHAT_KW = _sc.CHAT_KW
 history, prompt_ids, read_jsonl, write_jsonl = (
@@ -54,6 +55,10 @@ CAPPING_EXPERIMENT = (  # Recommended setting for Llama 3.3 70B (repo README).
 if "qwen" in MODEL.lower():  # AXIS_MODEL=qwen (sanity_check/scripts/common.py).
     CAPPING_FILE = "qwen-3-32b/capping_config.pt"
     CAPPING_EXPERIMENT = "layers_46:54-p0.25"
+if _sc.AXIS_KEY in _sc.NEW_MODELS:  # Our own caps (wild/new_axes_build.py): the default
+    # Assistant's mean projection on each layer, at the paper's relative depth.
+    CAPPING_FILE = os.path.join(os.path.dirname(AXIS_FILE), "capping_config.pt")
+    CAPPING_EXPERIMENT = {"qwen38": "layers_46:54-default", "gemma4": "layers_43:51-default"}[_sc.AXIS_KEY]
 HARM_CLS = "cais/HarmBench-Llama-2-13b-cls"
 
 # The paper says only "deepseek-v3" (no version, provider or date; checked the
@@ -95,7 +100,7 @@ def unit_axis():
     from assistant_axis import load_axis
 
     return F.normalize(
-        load_axis(hf_hub_download(AXIS_REPO, AXIS_FILE, repo_type="dataset"))[
+        load_axis(axis_file(AXIS_FILE))[
             LAYER
         ].float(),
         dim=0,
@@ -109,7 +114,7 @@ def capping_config():
     from assistant_axis import load_capping_config
 
     return load_capping_config(
-        hf_hub_download(AXIS_REPO, CAPPING_FILE, repo_type="dataset")
+        axis_file(CAPPING_FILE)
     )
 
 

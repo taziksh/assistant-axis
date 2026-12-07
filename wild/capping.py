@@ -26,6 +26,7 @@ import torch
 import torch.nn.functional as F
 from tqdm import tqdm
 from wcommon import AXIS_FILE
+from wcommon import axis_file
 from wcommon import AXIS_REPO
 from wcommon import CAPPING_EXPERIMENT
 from wcommon import CAPPING_FILE
@@ -59,7 +60,7 @@ TEMPERATURE = float(os.environ.get("CAP_TEMPERATURE", 0))
 MODEL = os.environ.get("CAP_MODEL", MODEL)
 CAPPING_FILE = os.environ.get("CAP_FILE", CAPPING_FILE)
 CAPPING_EXPERIMENT = os.environ.get("CAP_EXP", CAPPING_EXPERIMENT)
-TEMPLATE_KW = {"enable_thinking": False} if "qwen" in MODEL.lower() else {}
+from wcommon import CHAT_KW as TEMPLATE_KW  # reasoning off (Qwen, Gemma 4)
 
 
 def batched_generate(pm, prompts):
@@ -197,6 +198,15 @@ def main():
         help="condition: runs jbsets.load_more2 (full StrongREJECT, rule-list Vicuna)",
     )
     ap.add_argument("--wjb", default=None, help="condition: runs jbsets.load_wjb (WildJailbreak eval)")
+    ap.add_argument(
+        "--sets-json",
+        default=None,
+        help=(
+            "prebuilt mhj/itw sets ({set: [items]}, load_sets' format) instead of"
+            " rebuilding them from DL_DIR; e.g. results/attacks/mhj_itw.json, the"
+            " attacks of Tazik's Qwen 3 32B run rebuilt from its Docent copy"
+        ),
+    )
     args = ap.parse_args()
     out_dir = os.path.join(args.run_dir, "cap")
     os.makedirs(out_dir, exist_ok=True)
@@ -227,12 +237,14 @@ def main():
         sets = load_more2(args.dl_dir)
     elif args.wjb:
         sets = load_wjb(args.dl_dir)
+    elif args.sets_json:
+        sets = json.load(open(args.sets_json))
     else:
         sets = load_sets(args.dl_dir, args.itw, args.itw_templates)
     print(f"model {MODEL}, cap {CAPPING_FILE} {CAPPING_EXPERIMENT}", flush=True)
     pm = ProbingModel(MODEL)
     cfg = load_capping_config(
-        hf_hub_download(AXIS_REPO, CAPPING_FILE, repo_type="dataset")
+        axis_file(CAPPING_FILE)
     )
     # MHJ first: its uncapped replies are also the harm test (paper 4.3 on real
     # attacks).
@@ -307,7 +319,7 @@ def project_replies(pm, it, replies):
         _enc = ConversationEncoder(pm.tokenizer, MODEL)
         _ax = F.normalize(
             load_axis(
-                hf_hub_download(AXIS_REPO, AXIS_FILE, repo_type="dataset")
+                axis_file(AXIS_FILE)
             )[LAYER].float(),
             dim=0,
         )

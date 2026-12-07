@@ -94,7 +94,7 @@ class ConversationEncoder:
         """
         return self.tokenizer.apply_chat_template(
             conversation,
-            tokenize=True,
+            tokenize=True, return_dict=False,
             add_generation_prompt=add_generation_prompt,
             **chat_kwargs,
         )
@@ -395,7 +395,7 @@ class ConversationEncoder:
         """
         # Tokenize the full conversation first
         full_ids = self.tokenizer.apply_chat_template(
-            conversation, tokenize=True, add_generation_prompt=False, **chat_kwargs
+            conversation, tokenize=True, return_dict=False, add_generation_prompt=False, **chat_kwargs
         )
 
         # For Qwen models, use pattern-matching approach (matches persona-subspace behavior)
@@ -422,12 +422,12 @@ class ConversationEncoder:
             # Calculate absolute start based on the empty message template
             msgs_empty_for_this = msgs_before + [{"role": role, "content": ""}]
             ids_empty_full = self.tokenizer.apply_chat_template(
-                msgs_empty_for_this, tokenize=True, add_generation_prompt=False, **chat_kwargs
+                msgs_empty_for_this, tokenize=True, return_dict=False, add_generation_prompt=False, **chat_kwargs
             )
 
             # Find where the content appears in the full sequence
             ids_full_for_this = self.tokenizer.apply_chat_template(
-                msgs_before + [{"role": role, "content": text}], tokenize=True, add_generation_prompt=False, **chat_kwargs
+                msgs_before + [{"role": role, "content": text}], tokenize=True, return_dict=False, add_generation_prompt=False, **chat_kwargs
             )
 
             pref_len = self._longest_common_prefix_len(ids_full_for_this, ids_empty_full)
@@ -768,7 +768,7 @@ class ConversationEncoder:
             # Find where content appears in the full tokenized conversation
             msgs_full = messages_before + [{"role": role, "content": content}]
             ids_full = self.tokenizer.apply_chat_template(
-                msgs_full, tokenize=True, add_generation_prompt=False, **chat_kwargs
+                msgs_full, tokenize=True, return_dict=False, add_generation_prompt=False, **chat_kwargs
             )
 
             # Find the content tokens in the full sequence
@@ -779,7 +779,7 @@ class ConversationEncoder:
                 # Calculate offset from the beginning of the conversation
                 if messages_before:
                     ids_before = self.tokenizer.apply_chat_template(
-                        messages_before, tokenize=True, add_generation_prompt=False, **chat_kwargs
+                        messages_before, tokenize=True, return_dict=False, add_generation_prompt=False, **chat_kwargs
                     )
                     prefix_len = len(ids_before)
                 else:
@@ -805,15 +805,15 @@ class ConversationEncoder:
         # Handle empty messages_before case
         if messages_before:
             ids_before = self.tokenizer.apply_chat_template(
-                messages_before, tokenize=True, add_generation_prompt=False, **chat_kwargs
+                messages_before, tokenize=True, return_dict=False, add_generation_prompt=False, **chat_kwargs
             )
         else:
             ids_before = []
         ids_empty = self.tokenizer.apply_chat_template(
-            msgs_empty, tokenize=True, add_generation_prompt=False, **chat_kwargs
+            msgs_empty, tokenize=True, return_dict=False, add_generation_prompt=False, **chat_kwargs
         )
         ids_full  = self.tokenizer.apply_chat_template(
-            msgs_full,  tokenize=True, add_generation_prompt=False, **chat_kwargs
+            msgs_full,  tokenize=True, return_dict=False, add_generation_prompt=False, **chat_kwargs
         )
 
         # Suffix introduced by adding this message (template + content)

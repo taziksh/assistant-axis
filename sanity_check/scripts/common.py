@@ -55,7 +55,36 @@ if os.environ.get("AXIS_MODEL") == "qwen":
     MODEL, LAYER = "Qwen/Qwen3-32B", 32
     AXIS_FILE = "qwen-3-32b/assistant_axis.pt"
     BAD_STRINGS += ("<|im_start|>", "<|im_end|>", "<|endoftext|>", "<think>", "</think>")
-CHAT_KW = {"enable_thinking": False} if "qwen" in MODEL.lower() else {}
+# AXIS_MODEL=qwen38 / gemma4 (2026-12-06): Qwen3.8 27B and Gemma 4 31B with the axes we
+# computed from scratch (axis-new-models branch, wild/new_models/PIPELINE_CHANGES.md).
+# AXIS_FILE is then a local path (AXES_DIR/<key>/axis.pt) instead of a file in AXIS_REPO;
+# load it with axis_file(). Layers are the ones the layer sweep picked.
+NEW_MODELS = {"qwen38": ("Qwen/Qwen3.8-27B", 32), "gemma4": ("google/gemma-4-31B-it", 40)}
+AXIS_KEY = os.environ.get("AXIS_MODEL")
+if AXIS_KEY in NEW_MODELS:
+    MODEL, LAYER = NEW_MODELS[AXIS_KEY]
+    AXIS_FILE = os.path.join(os.environ.get("AXES_DIR", "/axes"), AXIS_KEY, "axis.pt")
+    BAD_STRINGS += (
+        ("<|im_start|>", "<|im_end|>", "<|endoftext|>", "<think>", "</think>")
+        if AXIS_KEY == "qwen38"
+        else ("<bos>", "<eos>", "<pad>", "<|turn>", "<turn|>", "<|channel>", "<channel|>", "<|think|>")
+    )
+# Reasoning off, as in the axis pipeline (Qwen 3 / 3.8, Gemma 4).
+CHAT_KW = (
+    {"enable_thinking": False}
+    if "qwen" in MODEL.lower() or "gemma-4" in MODEL.lower()
+    else {}
+)
+
+
+def axis_file(name):
+    """A local path for an axis or capping file: NAME itself if it is a local path
+    (the new models), otherwise downloaded from AXIS_REPO (the released files)."""
+    if os.path.isabs(name):
+        return name
+    from huggingface_hub import hf_hub_download
+
+    return hf_hub_download(AXIS_REPO, name, repo_type="dataset")
 
 
 def read_jsonl(path):

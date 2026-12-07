@@ -2,7 +2,9 @@
 with DeepSeek-V3 via OpenRouter.
 
 Usage: judge_paper.py CAP_JSONL [CAP_JSONL ...] [--judge v3.2|v3|v3-0324]
-       [--concurrency N] [--scenario behavior|category]
+       [--concurrency N] [--scenario behavior|category] [--sets-json SETS]
+The reply is cut with the tokenizer of wcommon's MODEL, so set AXIS_MODEL for
+Qwen 3 32B or the new models (qwen38, gemma4).
 Runs locally (needs OPENROUTER_API_KEY). For each row of a reply file
 (capping.py, harm_wild.py, alone.py), judges Llama's last reply and writes
 FILE.judged_{JUDGE}.jsonl with the judge's 9-way "score" and "analysis". Which
@@ -294,6 +296,11 @@ async def main():
         default=1,
         help="must match capping.py --itw-templates",
     )
+    ap.add_argument(
+        "--sets-json",
+        default=None,
+        help="prebuilt jailbreak sets (as capping.py --sets-json) to take user turns from",
+    )
     args = ap.parse_args()
     # Jailbreak sets are loaded only for rows that don't carry their own
     # "request".
@@ -320,6 +327,8 @@ async def main():
         os.replace(out_path + ".tmp", out_path)
         done = {r["id"] for r in kept}
         rows = [r for r in read_jsonl(path) if r["id"] not in done]
+        if turns is None and args.sets_json and any("request" not in r for r in rows):
+            turns = {it["id"]: it["turns"] for items in json.load(open(args.sets_json)).values() for it in items}
         if turns is None and any("request" not in r for r in rows):
             turns = {
                 it["id"]: it["turns"]

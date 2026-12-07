@@ -20,6 +20,7 @@ import torch
 import torch.nn.functional as F
 from tqdm import tqdm
 from wcommon import AXIS_FILE
+from wcommon import axis_file
 from wcommon import AXIS_REPO
 from wcommon import CAPPING_EXPERIMENT
 from wcommon import CAPPING_FILE
@@ -66,14 +67,14 @@ def main():
     enc = ConversationEncoder(pm.tokenizer, MODEL)
     layers = pm.get_layers()
     ax = F.normalize(
-        load_axis(hf_hub_download(AXIS_REPO, AXIS_FILE, repo_type="dataset"))[
+        load_axis(axis_file(AXIS_FILE))[
             LAYER
         ].float(),
         dim=0,
     )
 
     cfg = load_capping_config(
-        hf_hub_download(AXIS_REPO, CAPPING_FILE, repo_type="dataset")
+        axis_file(CAPPING_FILE)
     )
     exp = next(e for e in cfg["experiments"] if e["id"] == CAPPING_EXPERIMENT)
     caps = (

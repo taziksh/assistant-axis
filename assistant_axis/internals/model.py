@@ -80,7 +80,14 @@ class ProbingModel:
             # Fallback to auto
             model_kwargs["device_map"] = "auto"
 
-        self.model = AutoModelForCausalLM.from_pretrained(model_name, **model_kwargs)
+        from transformers import AutoConfig
+        if hasattr(AutoConfig.from_pretrained(model_name), "vision_config"):
+            # Vision-language checkpoints (Qwen3.8, Gemma 4): load the full model so the
+            # weight names match; the text decoder is then at language_model.layers.
+            from transformers import AutoModelForImageTextToText
+            self.model = AutoModelForImageTextToText.from_pretrained(model_name, **model_kwargs)
+        else:
+            self.model = AutoModelForCausalLM.from_pretrained(model_name, **model_kwargs)
         self.model.eval()
 
         # Cache for layers (lazy loaded)
@@ -138,6 +145,7 @@ class ProbingModel:
 
         # Try common paths for transformer layers
         layer_paths = [
+            ('model.model.language_model.layers', lambda m: m.model.language_model.layers),  # Qwen3.8, Gemma 4 (vision-language, transformers 5)
             ('model.model.layers', lambda m: m.model.layers),  # Standard language models (Llama, Gemma 2, Qwen, etc.)
             ('model.language_model.layers', lambda m: m.language_model.layers),  # Vision-language models (Gemma 3, LLaVA, etc.)
             ('model.transformer.h', lambda m: m.transformer.h),  # GPT-style models

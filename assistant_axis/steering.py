@@ -34,6 +34,7 @@ class ActivationSteering:
     _POSSIBLE_LAYER_ATTRS: Iterable[str] = (
         "transformer.h",          # GPT-2/Neo, Bloom, etc.
         "encoder.layer",          # BERT/RoBERTa
+        "model.language_model.layers",  # Qwen3.8, Gemma 4 (vision-language, transformers 5)
         "model.layers",           # Llama/Mistral/Gemma 2/Qwen
         "language_model.layers",  # Gemma 3 (vision-language models)
         "gpt_neox.layers",        # GPT-NeoX
