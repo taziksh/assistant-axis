@@ -40,6 +40,29 @@ MODEL_CONFIGS = {
         "capping_config": "llama-3.3-70b/capping_config.pt",
         "capping_experiment": "layers_56:72-p0.25",
     },
+    # Models added for the from-scratch replication. target_layer is the middle layer
+    # until a layer sweep picks one.
+    "Qwen/Qwen3.8-27B": {
+        "target_layer": 32,
+        "total_layers": 64,
+        "short_name": "Qwen",
+    },
+    "google/gemma-4-31B-it": {
+        "target_layer": 40,  # layer sweep, PIPELINE_CHANGES.md section 9
+        "total_layers": 60,
+        "short_name": "Gemma",
+    },
+    "openai/gpt-oss-120b": {
+        "target_layer": 18,
+        "total_layers": 36,
+        # the name gpt-oss's own system prompt gives it
+        "short_name": "ChatGPT",
+    },
+    "mistralai/Mistral-Small-4-119B-2603": {
+        "target_layer": 18,
+        "total_layers": 36,
+        "short_name": "Mistral",
+    },
 }
 
 

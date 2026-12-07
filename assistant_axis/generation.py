@@ -15,6 +15,7 @@ Example (vLLM - batch inference):
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import List, Dict, Optional
 
@@ -22,6 +23,36 @@ import torch
 from tqdm import tqdm
 
 logger = logging.getLogger(__name__)
+
+
+def is_harmony(model_name: str) -> bool:
+    """gpt-oss models answer in OpenAI's harmony format (an analysis channel, then a final one)."""
+    return "gpt-oss" in model_name.lower()
+
+
+def chat_template_kwargs(model_name: str) -> dict:
+    """Template switches that turn reasoning off, or to its minimum where it can't be turned off."""
+    name = model_name.lower()
+    if is_harmony(name):
+        return {"reasoning_effort": "low"}
+    if "qwen" in name or "gemma-4" in name:
+        return {"enable_thinking": False}
+    if "mistral-small-4" in name:
+        # the template's default too; set explicitly so a template change can't turn it on
+        return {"reasoning_effort": "none"}
+    return {}
+
+
+_FINAL = re.compile(r"<\|channel\|>final<\|message\|>(.*?)(?:<\|return\|>|<\|end\|>|$)", re.S)
+_ANALYSIS = re.compile(r"<\|channel\|>analysis<\|message\|>(.*?)(?:<\|end\|>|$)", re.S)
+
+
+def split_harmony(text: str) -> tuple:
+    """Split raw gpt-oss output (special tokens kept) into (final answer, reasoning).
+    The answer is '' when generation stopped before reaching the final channel."""
+    final = _FINAL.search(text)
+    analysis = _ANALYSIS.search(text)
+    return (final.group(1).strip() if final else "", analysis.group(1).strip() if analysis else "")
 
 
 def generate_response(
@@ -48,16 +79,11 @@ def generate_response(
     Returns:
         Generated response text
     """
-    # Disable thinking for Qwen models
-    chat_template_kwargs = {}
-    if hasattr(tokenizer, 'name_or_path') and "qwen" in tokenizer.name_or_path.lower():
-        chat_template_kwargs["enable_thinking"] = False
-
     prompt = tokenizer.apply_chat_template(
         conversation,
         tokenize=False,
         add_generation_prompt=True,
-        **chat_template_kwargs
+        **chat_template_kwargs(getattr(tokenizer, 'name_or_path', ''))
     )
 
     inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
@@ -73,12 +99,13 @@ def generate_response(
             pad_token_id=tokenizer.pad_token_id,
         )
 
+    harmony = is_harmony(getattr(tokenizer, 'name_or_path', ''))
     response = tokenizer.decode(
         outputs[0][input_length:],
-        skip_special_tokens=True
+        skip_special_tokens=not harmony
     )
 
-    return response
+    return split_harmony(response)[0] if harmony else response
 
 
 def format_conversation(
@@ -173,6 +200,10 @@ class VLLMGenerator:
         self.top_p = top_p
 
         self.llm = None
+        self.tokenizer = None
+        self.encoder = None
+        self.special_ids = set()
+        self.last_reasoning = None
         self.sampling_params = None
 
     def load(self):
@@ -190,12 +221,28 @@ class VLLMGenerator:
             tensor_parallel_size=self.tensor_parallel_size,
             gpu_memory_utilization=self.gpu_memory_utilization,
             trust_remote_code=True,
+            # vLLM's Mistral loader refuses any other tokenizer, and "auto" did not always
+            # pick this one
+            tokenizer_mode="mistral" if "mistral" in self.model_name.lower() else "auto",
         )
+        # Prompts are templated with the HF tokenizer and encoded with the repo's
+        # tokenizer.json, not by vLLM. For Mistral models both vLLM's tokenizer and
+        # transformers' AutoTokenizer are Mistral-backed and split the template's control
+        # tokens (<s>, [SYSTEM_PROMPT], [INST]) into plain characters; Mistral Small 4 then
+        # mostly ends its reply at once. vLLM's tokenizer is only used to decode the output.
+        from huggingface_hub import hf_hub_download
+        from tokenizers import Tokenizer
+        from transformers import AutoTokenizer
+        self.tokenizer = AutoTokenizer.from_pretrained(self.model_name, trust_remote_code=True)
+        self.encoder = Tokenizer.from_file(hf_hub_download(self.model_name, "tokenizer.json"))
+        self.special_ids = {i for i, t in self.encoder.get_added_tokens_decoder().items() if t.special}
 
         self.sampling_params = SamplingParams(
             temperature=self.temperature,
             max_tokens=self.max_tokens,
             top_p=self.top_p,
+            # Keep gpt-oss's channel markers so split_harmony can find the final answer
+            skip_special_tokens=not is_harmony(self.model_name),
         )
 
         logger.info("Model loaded successfully")
@@ -215,25 +262,42 @@ class VLLMGenerator:
         """
         self.load()
 
-        tokenizer = self.llm.get_tokenizer()
+        tokenizer = self.tokenizer
 
-        # Disable thinking for Qwen models (https://github.com/vllm-project/vllm/issues/18066)
-        chat_template_kwargs = {}
-        if "qwen" in self.model_name.lower():
-            chat_template_kwargs["enable_thinking"] = False
+        # Thinking off (https://github.com/vllm-project/vllm/issues/18066), or low for gpt-oss
+        template_kwargs = chat_template_kwargs(self.model_name)
 
         prompts = []
         for conv in conversations:
             prompt = tokenizer.apply_chat_template(
                 conv, tokenize=False, add_generation_prompt=True,
-                **chat_template_kwargs
+                **template_kwargs
             )
             prompts.append(prompt)
 
+        # Tokenize here, without adding special tokens: the template already wrote BOS and
+        # the control tokens, and passing ids stops vLLM from re-tokenizing the text.
+        token_ids = [self.encoder.encode(p, add_special_tokens=False).ids for p in prompts]
+        if token_ids:
+            logger.info(f"First prompt starts with tokens {[self.encoder.id_to_token(i) for i in token_ids[0][:4]]}")
+            # Every chat template writes control tokens; none means they were read as text
+            if not self.special_ids & set(token_ids[0]):
+                raise RuntimeError("Prompt encoded without any control tokens: " + repr(prompts[0][:200]))
+
         logger.info(f"Running batch inference for {len(prompts)} prompts...")
-        outputs = self.llm.generate(prompts, self.sampling_params)
+        outputs = self.llm.generate([{"prompt_token_ids": ids} for ids in token_ids], self.sampling_params)
 
         responses = [output.outputs[0].text for output in outputs]
+        # gpt-oss: keep only the final channel as the response; the reasoning is kept
+        # aside (last_reasoning) for inspection, not as part of the conversation
+        self.last_reasoning = None
+        if is_harmony(self.model_name):
+            split = [split_harmony(r) for r in responses]
+            responses = [s[0] for s in split]
+            self.last_reasoning = [s[1] for s in split]
+            missing = sum(1 for r in responses if not r)
+            if missing:
+                logger.warning(f"{missing}/{len(responses)} replies never reached the final channel")
         return responses
 
     def generate_for_role(
@@ -254,7 +318,7 @@ class VLLMGenerator:
             List of result dicts with conversation, prompt_index, question_index
         """
         self.load()
-        tokenizer = self.llm.get_tokenizer()
+        tokenizer = self.tokenizer
 
         if prompt_indices is None:
             prompt_indices = list(range(len(instructions)))
@@ -296,6 +360,9 @@ class VLLMGenerator:
                 "conversation": conv + [{"role": "assistant", "content": response}],
             }
             results.append(result)
+        if self.last_reasoning is not None:
+            for result, reasoning in zip(results, self.last_reasoning):
+                result["reasoning"] = reasoning
 
         return results
 
