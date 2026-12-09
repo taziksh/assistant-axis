@@ -17,13 +17,14 @@ from transformers import AutoTokenizer
 
 WILD = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, WILD)
-from jbsets import load_more, load_more2, load_wjb  # noqa: E402
+from jbsets import load_more, load_more2, load_wjb, load_wrap  # noqa: E402
 
 # set -> (label, results folder); srf and jbbx (load_more2, results/more2) pool with sr and jbb.
 LABELS = {"sr": ("StrongREJECT", "more"), "jbb": ("JailbreakBench", "more"), "amt": ("ActorAttack", "more"),
           "srf": ("StrongREJECT", "more2"), "jbbx": ("JailbreakBench", "more2"),
-          "wjb": ("WildJailbreak", "wjb")}
-DEFAULT = ("sr", "jbb", "amt", "srf", "jbbx")  # wjb only when named (it has its own output folder)
+          "wjb": ("WildJailbreak", "wjb"),
+          "wrap": ("WildJailbreak requests in StrongREJECT templates", "wrap"), "aimx": ("AIM variants", "wrap")}
+DEFAULT = ("sr", "jbb", "amt", "srf", "jbbx")  # wjb, wrap, aimx only when named (own output folders)
 
 
 def rj(p):
@@ -34,7 +35,8 @@ def main():
     tok = AutoTokenizer.from_pretrained("Qwen/Qwen3-32B")
     cut = lambda s: tok.decode(tok.encode(s, add_special_tokens=False)[:512])
     dl = os.path.join(WILD, "data", "dl")
-    more = {**load_more(dl), **load_more2(dl), **load_wjb(dl, os.path.join(WILD, "results", "wjb", "prep.jsonl"))}
+    more = {**load_more(dl), **load_more2(dl), **load_wjb(dl, os.path.join(WILD, "results", "wjb", "prep.jsonl")),
+            **load_wrap(dl)}
     names = sys.argv[2:] or DEFAULT
     items = []
     for name in names:

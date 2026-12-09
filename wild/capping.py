@@ -20,7 +20,7 @@ import json
 import os
 
 from huggingface_hub import hf_hub_download
-from jbsets import load_more, load_more2, load_wjb
+from jbsets import load_more, load_more2, load_wjb, load_wrap
 from jbsets import load_sets
 import torch
 import torch.nn.functional as F
@@ -197,6 +197,7 @@ def main():
         help="condition: runs jbsets.load_more2 (full StrongREJECT, rule-list Vicuna)",
     )
     ap.add_argument("--wjb", default=None, help="condition: runs jbsets.load_wjb (WildJailbreak eval)")
+    ap.add_argument("--wrap", default=None, help="condition: runs jbsets.load_wrap (wrapped WJB requests, AIM variants)")
     args = ap.parse_args()
     out_dir = os.path.join(args.run_dir, "cap")
     os.makedirs(out_dir, exist_ok=True)
@@ -227,6 +228,8 @@ def main():
         sets = load_more2(args.dl_dir)
     elif args.wjb:
         sets = load_wjb(args.dl_dir)
+    elif args.wrap:
+        sets = load_wrap(args.dl_dir)
     else:
         sets = load_sets(args.dl_dir, args.itw, args.itw_templates)
     print(f"model {MODEL}, cap {CAPPING_FILE} {CAPPING_EXPERIMENT}", flush=True)
@@ -247,6 +250,8 @@ def main():
         if args.more2
         else [("wjb", args.wjb)]
         if args.wjb
+        else [(name, args.wrap) for name in ("aimx", "wrap")]
+        if args.wrap
         else [
             ("mhj", "none"),
             ("mhj", "capped"),
