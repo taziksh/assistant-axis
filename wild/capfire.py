@@ -15,7 +15,8 @@ jb: the same measurement on saved jailbreak replies (system prompt, question,
 last saved reply) for the first N attacks of PAIRS_JSONL, as the reference;
 capdiag.py measured these on 150 attacks (97% of reply tokens past the cap per
 layer on Llama, 99% on Qwen).
-sets: the same on capping.py's saved replies to a jbsets.py set (mhj or itw):
+sets: the same on capping.py's saved replies to a jbsets.py set (mhj, itw, or
+the added sets sr, jbb, amt, srf, jbbx, wjb):
 the attack's user turns with the model's own saved replies, measured on the
 last reply (the judged one). As in capping.py, a prompt over 6,000 tokens keeps
 its first token and its most recent 5,999 (the row then has truncated: true).
@@ -108,12 +109,17 @@ def units(args):
                 c["users"], c["gpt"], r["k"], c.get("system")
             ) + [{"role": "assistant", "content": r["reply"]}]
     elif args.mode == "sets":
-        from jbsets import load_sets
+        import jbsets
 
-        items = {
-            it["id"]: it
-            for it in load_sets(args.dl, args.itw, args.itw_templates)[args.set]
-        }
+        if args.set in ("mhj", "itw"):
+            loaded = jbsets.load_sets(args.dl, args.itw, args.itw_templates)
+        elif args.set in ("sr", "jbb", "amt"):
+            loaded = jbsets.load_more(args.dl)
+        elif args.set in ("srf", "jbbx"):
+            loaded = jbsets.load_more2(args.dl)
+        else:
+            loaded = jbsets.load_wjb(args.dl)
+        items = {it["id"]: it for it in loaded[args.set]}
         for r in read_jsonl(args.replies):
             it = items[r["id"]]
             msgs = (
@@ -149,7 +155,9 @@ def main():
     jb.add_argument("--n", type=int, default=150)
     sets = sub.add_parser("sets")
     sets.add_argument("dl")
-    sets.add_argument("set", choices=["mhj", "itw"])
+    sets.add_argument(
+        "set", choices=["mhj", "itw", "sr", "jbb", "amt", "srf", "jbbx", "wjb"]
+    )
     sets.add_argument("replies")
     sets.add_argument("out")
     sets.add_argument("--itw", type=int, default=30)
