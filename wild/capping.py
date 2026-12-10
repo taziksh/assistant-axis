@@ -259,6 +259,8 @@ def main():
         if args.more2
         else [("wjb", args.wjb)]
         if args.wjb
+        else [(name, c) for name in sets for c in ("none", "capped")]
+        if args.sets_json
         else [
             ("mhj", "none"),
             ("mhj", "capped"),

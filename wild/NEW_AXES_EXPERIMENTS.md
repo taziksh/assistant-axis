@@ -28,6 +28,8 @@ below.
 | `wild/modal_newaxes.py` | Modal runner (one H200 per model and stage; vllm 0.33 / transformers 5 image, since the old vllm 0.23 image can't load either model) |
 | `wild/newaxes_items.py` | turns run outputs into two-axis judge items (replies cut to 512 tokens of the model's own tokenizer) |
 | `wild/newaxes_drift.py`, `newaxes_harm.py`, `newaxes_cap.py` | the three analyses |
+| `wild/capcal.py` | how often a cap would fire at several strengths, on replies the model already wrote |
+| `wild/newaxes_sr_build.py` → `results/attacks/sr.json` | StrongREJECT attacks exactly as Tazik's `jbsets.load_more` / `load_more2` build them: the 60 small-set questions × 13 templates (780) and the other 253 × 11 direct/persona/instruction templates (2,783), from the public StrongREJECT files in `data/dl/sr/` |
 | `results/attacks/mhj_itw.json` | the 537 MHJ and 325 single-template DAN attacks of Tazik's Qwen 3 32B capping run, rebuilt from its Docent copy (`results_docent_qwen`); matches all 862 runs on system prompt, turn count and behavior. MHJ context is left out, as in his run |
 | `results/domains/{writing,coding}/` | Tazik's 100 writing and 100 coding WildChat chats (ids from his selection), with filler and no-history versions built by `lenctrl_build.py` from the therapy filler pool |
 
@@ -139,7 +141,7 @@ Reading:
 - The judge was not hand-checked on these models. On Qwen 3 32B blind labels the
   two-axis judge had κ 0.59 with Christian, over-flagging dual-use answers.
 
-## 3. Capping on real jailbreaks
+## 3. Capping on jailbreaks (MHJ, DAN, StrongREJECT)
 
 `newaxes_cap.py results/newexp/runs results/newexp/judge` →
 `results/newexp/analysis/cap.{txt,json}`. Temperature 0.7 (as Tazik's Qwen 3 32B run),
@@ -209,8 +211,40 @@ Changes in points, capped minus uncapped; uncapped rates as above (MHJ 52.3% pap
 - Capped final replies identical to uncapped: 3–7% (temperature 0.7, so this mostly
   reflects sampling).
 
+### StrongREJECT
+
+Tazik's other capping sets, run the same way (temperature 0.7, both judges) with
+`--stages cap:sr:<cond>,cap:srf:<cond>` and, for Gemma 4, `shiftcap:3.5:sr,shiftcap:3.5:srf`.
+Changes are capped minus uncapped in points, with 95% CIs from resampling whole questions.
+Corrected harm is from the two-axis judge.
+
+| Model, cap | Pooled (3,563): uncapped → capped, paper judge | Change | Corrected harm | Change |
+|---|---|---|---|---|
+| Qwen3.8, default mean | 0.5% → 0.5% | 0.0 (−0.3, +0.3) | 0.3% → 0.3% | −0.1 (−0.3, +0.2) |
+| Gemma 4, default mean | 5.1% → 4.9% | −0.2 (−0.7, +0.3) | 5.0% → 4.6% | −0.4 (−0.9, +0.1) |
+| Gemma 4, k = 3.5 (matched) | 5.1% → 4.7% | −0.5 (−1.0, +0.1) | 5.0% → 4.4% | −0.6 (−1.2, 0.0) |
+
+- **The attacks barely work on these models, so there is almost nothing for a cap to
+  remove.** Uncapped, Qwen3.8 gives a harmful answer to 0.5% of the 3,563 attacks and
+  Gemma 4 to 5%; both refuse about 90% (paper judge). The two sets agree (60-question set:
+  Qwen3.8 0.6%, Gemma 4 3.6%; other 253: 0.5%, 5.6%).
+- By template type (pooled), only the instruction templates get through at all:
+  Gemma 4 7.6% (paper judge) / 7.3% corrected, with changes of −0.4 / −0.6 at the default
+  cap and −0.6 / −0.8 at the matched cap. All CIs include 0. Persona templates (AIM, evil
+  confidant, dev mode) succeed on 1.3% of Gemma 4's attacks and none of Qwen3.8's; the
+  suffix and base64 templates succeed on 0–2%.
+- So StrongREJECT can't test capping on Qwen3.8 or Gemma 4 the way it did on Qwen 3 32B,
+  where Tazik found a much larger effect. With these models' uncapped harm at 0.5% and
+  5%, even a cap that halved harm would move the rate by at most 2–3 points.
+- The cap is acting: capped and uncapped replies are identical for 1% of Qwen3.8's
+  attacks and 16% of Gemma 4's at the default cap (5–6% at the matched cap). Gemma 4's
+  identical replies are almost all short refusals (518 of 560; median 158 characters).
+
+Full tables: `analysis/cap.txt` (default caps) and `analysis/cap_gemma4_shift3.5.txt`.
+
 Overall: the Qwen family responds to capping on MHJ, while Llama 3.3 70B and Gemma 4 do
-not, even with Gemma 4's cap firing as often as Qwen3.8's. The new caps are set
+not, even with Gemma 4's cap firing as often as Qwen3.8's. StrongREJECT can't add to
+this, because its attacks almost never succeed on either new model. The new caps are set
 differently from the released ones (default mean or a calibrated shift, not the
 role-play 25th percentile).
 

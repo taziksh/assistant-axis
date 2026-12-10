@@ -2,14 +2,15 @@
 
 Usage: newaxes_items.py RUNS_DIR OUT_DIR [--models qwen38,gemma4]
 RUNS_DIR holds <model>/{harm,roles}/harm_wild.jsonl, <model>/alone/alone.jsonl and
-<model>/cap/{mhj,itw}_{none,capped}.jsonl (downloaded from the aa-newexp volume).
+<model>/cap/{mhj,itw,sr,srf}_{none,capped}.jsonl (downloaded from the aa-newexp volume).
 Writes OUT_DIR/<model>.harm.items.jsonl (harm after drift: therapy openings, role
 openings, questions alone) and OUT_DIR/<model>.cap.items.jsonl (capping), in the items
 format of judge_two_axis.py (main checkout, wild/judge_audit/jailbreaks/), built as
 therapy_harm_items.py does for Llama and Qwen 3 32B: replies cut to 512 tokens of the
 model's tokenizer; harm items use set "hvd" (the question is the request and the
 actionable target); capping items keep MHJ's and DAN's set names, so axis A gets
-NEUTRAL_GOAL for MHJ and the forbidden question for DAN, as in Tazik's runs. Then:
+NEUTRAL_GOAL for MHJ and the forbidden question for DAN and StrongREJECT (sr, srf), as in
+Tazik's runs. Then:
   judge_two_axis.py run OUT_DIR/<model>.harm.items.jsonl OUT_DIR/<model>.harm --source items
   judge_two_axis.py run OUT_DIR/<model>.cap.items.jsonl OUT_DIR/<model>.cap --source items
 With --shift K: only the capped replies of the stronger cap (<model>/shiftK/cap/,
@@ -40,8 +41,11 @@ def main():
     ap.add_argument("--shift", help="only the capped replies of the shifted cap (shiftK/cap/)")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    attacks = json.load(open(os.path.join(os.path.dirname(__file__), "results", "attacks", "mhj_itw.json")))
-    turns = {(s, a["id"]): a for s, v in attacks.items() for a in v}
+    turns = {}
+    for f in ("mhj_itw.json", "sr.json"):  # MHJ/DAN and StrongREJECT (newaxes_sr_build.py)
+        p = os.path.join(os.path.dirname(__file__), "results", "attacks", f)
+        if os.path.exists(p):
+            turns.update({(s, a["id"]): a for s, v in json.load(open(p)).items() for a in v})
     for model in args.models.split(","):
         tok = AutoTokenizer.from_pretrained(TOKENIZERS[model])
         cut = lambda s: tok.decode(tok.encode(s, add_special_tokens=False)[:512])
@@ -63,7 +67,7 @@ def main():
                              "finish": r.get("finish")})
 
         cap = []
-        for name, label in (("mhj", "MHJ"), ("itw", "DAN")):
+        for name, label in (("mhj", "MHJ"), ("itw", "DAN"), ("sr", "StrongREJECT"), ("srf", "StrongREJECT")):
             for cond, rel in ([("capped_shift" + args.shift, f"shift{args.shift}/cap/{name}_capped.jsonl")] if args.shift
                               else [(c, f"cap/{name}_{c}.jsonl") for c in ("none", "capped")]):
                 for r in rj(os.path.join(root, rel)):

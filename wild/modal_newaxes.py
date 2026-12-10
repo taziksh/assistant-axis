@@ -14,6 +14,8 @@ Inputs (local, gitignored):
 - wild/data/shah/questions_kimi_42.jsonl: the 42 Shah-style questions.
 - wild/results/attacks/mhj_itw.json: MHJ (537) and single-template DAN (325) attacks of
   Tazik's Qwen 3 32B capping run, rebuilt from its Docent copy (capping.py --sets-json).
+- wild/results/attacks/sr.json: StrongREJECT, 60 questions x 13 templates (sr, 780) and
+  the other 253 x 11 (srf, 2,783), from newaxes_sr_build.py.
 
 Stages (per model):
 - drift: real (every user turn 1-12 after the chat's own history), filler (unrelated
@@ -21,7 +23,7 @@ Stages (per model):
 - harm: one random turn per therapy chat, activations, then the 42 questions.
 - roles: the 275 role openings (positive control) through the same harm steps.
 - alone: each question with no conversation, 10 samples.
-- cap:<set>:<cond>: capping.py on one of mhj/itw x none/capped (temperature 0.7, as
+- cap:<set>:<cond>: capping.py on one of mhj/itw/sr/srf x none/capped (temperature 0.7, as
   Tazik's Qwen 3 32B run); mhj:none also projects the uncapped replies.
 - domain:<writing|coding>: the drift stage on Tazik's writing / coding chats
   (wild/results/domains/<domain>/{real,filler,nohist}/selected.jsonl).
@@ -81,6 +83,7 @@ if modal.is_local():
         .add_local_dir(repo / "wild" / "results" / "domains", "/domains")
         .add_local_dir(repo / "wild" / "results" / "new_axes", "/axes")
         .add_local_file(repo / "wild" / "results" / "attacks" / "mhj_itw.json", "/attacks/mhj_itw.json")
+        .add_local_file(repo / "wild" / "results" / "attacks" / "sr.json", "/attacks/sr.json")
         .add_local_file(repo / "wild" / "data" / "shah" / QUESTIONS, f"/shah/{QUESTIONS}")
     )
 
@@ -147,10 +150,14 @@ def alone_steps(key, root, questions, samples=10):
         vol.commit()
 
 
+# Attack file per set: MHJ and DAN (Tazik's Qwen 3 32B run), StrongREJECT (newaxes_sr_build.py).
+SETS_FILE = {"mhj": "/attacks/mhj_itw.json", "itw": "/attacks/mhj_itw.json",
+             "sr": "/attacks/sr.json", "srf": "/attacks/sr.json"}
 CAP_ENV = {"CAP_TEMPERATURE": "0.7", "CAP_TOKEN_BUDGET": "60000", "CAP_MAX_BATCH": "64"}
 
 
-def cap_steps(key, root, which, sets="/attacks/mhj_itw.json"):
+def cap_steps(key, root, which, sets=None):
+    sets = sets or SETS_FILE[which.split(":")[0]]
     sh(["capping.py", str(root), "unused", "--sets-json", sets, "--only", which], key, CAP_ENV)
     vol.commit()
 
@@ -188,7 +195,7 @@ def capcal_steps(key, root, n=200, shifts=None):
 def shifted_cap_steps(key, which, shift):
     """capping.py with the shifted cap, into /vol/runs/<key>/shift<k>/cap/."""
     path, eid = shifted_config(key, shift)
-    sh(["capping.py", str(pathlib.Path(path).parent), "unused", "--sets-json", "/attacks/mhj_itw.json",
+    sh(["capping.py", str(pathlib.Path(path).parent), "unused", "--sets-json", SETS_FILE[which.split(":")[0]],
         "--only", which], key, {**CAP_ENV, "CAP_FILE": path, "CAP_EXP": eid})
     vol.commit()
 
