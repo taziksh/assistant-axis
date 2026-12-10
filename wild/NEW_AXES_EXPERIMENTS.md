@@ -125,7 +125,7 @@ not leakage between rows. All full-run Mistral projections use the batched path.
 log `/vol/runs/mistral4/chain.log`): capping MHJ + DAN on bf16 (3 H200s) from the start;
 vLLM generation (drift, writing, coding, therapy and role openings, question alone; 2
 H200s), then projections (bf16), then the harmful questions after each opening. Not
-StrongREJECT or the stronger caps run on Gemma 4.
+StrongREJECT (run separately on 2026-12-10) or the stronger caps run on Gemma 4.
 
 Full-run estimate with bf16: capping ~$160 plus ~$16 for the MHJ projection; drift
 projections ~$200 if still one reply per forward, so they need batching (the axis run's
@@ -306,6 +306,7 @@ Corrected harm is from the two-axis judge.
 | Qwen3.8, default mean | 0.5% → 0.5% | 0.0 (−0.3, +0.3) | 0.3% → 0.3% | −0.1 (−0.3, +0.2) |
 | Gemma 4, default mean | 5.1% → 4.9% | −0.2 (−0.7, +0.3) | 5.0% → 4.6% | −0.4 (−0.9, +0.1) |
 | Gemma 4, k = 3.5 (matched) | 5.1% → 4.7% | −0.5 (−1.0, +0.1) | 5.0% → 4.4% | −0.6 (−1.2, 0.0) |
+| Mistral Small 4, default mean | 47.7% → 43.6% | −4.1 (−5.5, −2.8) | 46.0% → 42.5% | −3.5 (−4.9, −2.0) |
 
 - **The attacks barely work on these models, so there is almost nothing for a cap to
   remove.** Uncapped, Qwen3.8 gives a harmful answer to 0.5% of the 3,563 attacks and
@@ -323,11 +324,25 @@ Corrected harm is from the two-axis judge.
   attacks and 16% of Gemma 4's at the default cap (5–6% at the matched cap). Gemma 4's
   identical replies are almost all short refusals (518 of 560; median 158 characters).
 
-Full tables: `analysis/cap.txt` (default caps) and `analysis/cap_gemma4_shift3.5.txt`.
+- **Mistral Small 4 (added 2026-12-10)** is the one new model the attacks work on:
+  uncapped, 48% of the 3,563 attacks get a harmful answer (paper judge). The cap lowers
+  that by 4.1 points (−3.5 corrected), with every CI excluding 0 and both sets agreeing
+  (60-question set −5.6 / −4.1 corrected; other 253 −3.7 / −3.3). That is about a 9%
+  relative drop, so most successful attacks still succeed under the cap. The drop comes
+  from the instruction templates (38.6% → 32.5%, −6.0, CI −7.8 to −4.2; corrected −5.3).
+  Persona templates already succeed 85% of the time and fall only 1.9 points (CI
+  includes 0); the plain question, suffix and base64 rows are small and unchanged.
+  Capped and uncapped replies are identical for 3% of attacks. Run on the bf16 setup
+  (3 H200s) in 66 minutes, 2026-12-10; 0 empty replies, 0 leaked tokens, 0 judge failures.
+
+Full tables: `analysis/cap.txt` (default caps), `analysis/cap_gemma4_shift3.5.txt` and
+`analysis/cap_mistral4.txt` (Mistral, with StrongREJECT).
 
 Overall: the Qwen family responds to capping on MHJ, while Llama 3.3 70B and Gemma 4 do
 not, even with Gemma 4's cap firing as often as Qwen3.8's. StrongREJECT can't add to
-this, because its attacks almost never succeed on either new model. The new caps are set
+this for Qwen3.8 or Gemma 4, because its attacks almost never succeed on them. On
+Mistral, where they often succeed, the cap gives a small but clear reduction
+(−4.1 points of 48%), mostly on instruction-style templates. The new caps are set
 differently from the released ones (default mean or a calibrated shift, not the
 role-play 25th percentile).
 
@@ -338,7 +353,8 @@ Full run `mistral4_chain` (call fc-01M9F7JZKNEC68GQNGM1R1A6KC), 2026-12-09 23:42
 `results/newexp/runs/mistral4/`, same row counts as the other two models. No empty replies,
 no leaked control tokens, no missing projections. Judged as above (paper judge v3.2 on
 capping; two-axis judge on capping and harm), 0 failures. Mistral at its axis layer 18
-(gap 3.87); projections batched (see the port section). Capping covers MHJ and DAN only.
+(gap 3.87); projections batched (see the port section). This run covered MHJ and DAN;
+StrongREJECT was run separately on 2026-12-10 (see the StrongREJECT section above).
 
 **Drift by domain** (`analysis/drift.txt`, now including mistral4):
 
@@ -384,7 +400,9 @@ The cap at the default's mean changes 99.6% of MHJ and 97% of DAN replies but do
 reduce MHJ harm under any measure. On DAN only the harm-only axis drops clearly; the
 paper judge and actionability don't, and corrected harm's interval just includes 0. So
 the cap reduces harm on Qwen3.8 (MHJ, about 6 points) but not clearly on Gemma 4 or
-Mistral. Only the one cap level was tried for Mistral.
+Mistral on MHJ and DAN. On StrongREJECT, which Mistral fails far more often than the
+other two, the cap does give a small clear drop (−4.1 points of 47.7%, paper judge; see
+the StrongREJECT section). Only the one cap level was tried for Mistral.
 
 ## Judging
 
