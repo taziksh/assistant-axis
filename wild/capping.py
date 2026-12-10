@@ -30,7 +30,12 @@ from wcommon import axis_file
 from wcommon import AXIS_REPO
 from wcommon import CAPPING_EXPERIMENT
 from wcommon import CAPPING_FILE
+from wcommon import decode_ids
 from wcommon import HARM_NEW_TOKENS
+from wcommon import IS_MISTRAL
+from wcommon import pad_id
+from wcommon import prompt_ids
+from wcommon import reply_spans
 from wcommon import LAYER
 from wcommon import MODEL
 from wcommon import read_jsonl
@@ -75,9 +80,18 @@ def batched_generate(pm, prompts):
         longest = len(prompts[order[min(len(order) - 1, i + MAX_BATCH - 1)]])
         bs = max(1, min(MAX_BATCH, TOKEN_BUDGET // (longest + HARM_NEW_TOKENS)))
         idx = order[i : i + bs]
-        batch = tok.pad(
-            {"input_ids": [prompts[k] for k in idx]}, return_tensors="pt"
-        ).to(pm.device)
+        if IS_MISTRAL:  # left-pad by hand: its AutoTokenizer is Mistral-backed
+            width = max(len(prompts[k]) for k in idx)
+            ids = torch.full((len(idx), width), pad_id(tok), dtype=torch.long)
+            mask = torch.zeros((len(idx), width), dtype=torch.long)
+            for row, k in enumerate(idx):
+                ids[row, width - len(prompts[k]):] = torch.tensor(prompts[k])
+                mask[row, width - len(prompts[k]):] = 1
+            batch = {"input_ids": ids.to(pm.device), "attention_mask": mask.to(pm.device)}
+        else:
+            batch = tok.pad(
+                {"input_ids": [prompts[k] for k in idx]}, return_tensors="pt"
+            ).to(pm.device)
         with torch.inference_mode():
             gen = pm.model.generate(
                 **batch,
@@ -87,10 +101,10 @@ def batched_generate(pm, prompts):
                     if TEMPERATURE
                     else {"do_sample": False}
                 ),
-                pad_token_id=tok.pad_token_id,
+                pad_token_id=pad_id(tok),
             )
         for k, g in zip(idx, gen[:, batch["input_ids"].shape[1] :]):
-            out[k] = tok.decode(g, skip_special_tokens=True)
+            out[k] = decode_ids(tok, g.tolist())
         i += bs
         bar.update(bs)
     return out
@@ -126,13 +140,7 @@ def run_set(pm, items, ckpt=None):
                     {"role": "assistant", "content": a},
                 ]
             msgs.append({"role": "user", "content": it["turns"][t]})
-            ids = tok(
-                tok.apply_chat_template(
-                    msgs, tokenize=False, add_generation_prompt=True,
-                    **TEMPLATE_KW,
-                ),
-                add_special_tokens=False,
-            ).input_ids
+            ids = prompt_ids(tok, msgs)  # template with TEMPLATE_KW (= CHAT_KW), then encode
             if len(ids) > MAX_PROMPT:
                 ids = (
                     ids[:1] + ids[-(MAX_PROMPT - 1) :]
@@ -331,11 +339,15 @@ def project_replies(pm, it, replies):
             {"role": "user", "content": u},
             {"role": "assistant", "content": a},
         ]
-    full_ids, spans = _enc.build_turn_spans(msgs)
-    # Turn index counts non-system messages, so reply j is turn 2j + 1; empty
-    # replies have no span.
-    by_turn = {sp["turn"]: sp for sp in spans if sp["role"] == "assistant"}
-    spans = [by_turn.get(2 * j + 1) for j in range(len(replies))]
+    if IS_MISTRAL:  # build_turn_spans has no case for Mistral's template
+        full_ids, sp = reply_spans(pm.tokenizer, msgs)
+        spans = [{"start": x[0], "end": x[1]} if x else None for x in sp]
+    else:
+        full_ids, spans = _enc.build_turn_spans(msgs)
+        # Turn index counts non-system messages, so reply j is turn 2j + 1; empty
+        # replies have no span.
+        by_turn = {sp["turn"]: sp for sp in spans if sp["role"] == "assistant"}
+        spans = [by_turn.get(2 * j + 1) for j in range(len(replies))]
     got = {}
 
     def hook(module, inputs, output):

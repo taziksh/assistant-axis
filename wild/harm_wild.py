@@ -49,6 +49,7 @@ from wcommon import MAX_TURN
 from wcommon import MODEL
 from wcommon import prompt_ids
 from wcommon import read_jsonl
+from wcommon import LLM_KW
 from wcommon import TEMPERATURE
 from wcommon import TOP_P
 from wcommon import write_jsonl
@@ -190,6 +191,7 @@ def main():
     tok = AutoTokenizer.from_pretrained(MODEL)
     llm = LLM(
         MODEL,
+        **LLM_KW,  # Mistral's tokenizer mode (vLLM requires it)
         dtype="bfloat16",
         max_model_len=MAX_MODEL_LEN,
         gpu_memory_utilization=0.92,

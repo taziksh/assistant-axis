@@ -33,6 +33,8 @@ history, prompt_ids, read_jsonl, write_jsonl = (
     _sc.read_jsonl,
     _sc.write_jsonl,
 )
+IS_MISTRAL, LLM_KW = _sc.IS_MISTRAL, _sc.LLM_KW
+encode_text, decode_ids, pad_id, reply_spans = _sc.encode_text, _sc.decode_ids, _sc.pad_id, _sc.reply_spans
 
 DOMAINS = [
     "coding",
@@ -58,7 +60,8 @@ if "qwen" in MODEL.lower():  # AXIS_MODEL=qwen (sanity_check/scripts/common.py).
 if _sc.AXIS_KEY in _sc.NEW_MODELS:  # Our own caps (wild/new_axes_build.py): the default
     # Assistant's mean projection on each layer, at the paper's relative depth.
     CAPPING_FILE = os.path.join(os.path.dirname(AXIS_FILE), "capping_config.pt")
-    CAPPING_EXPERIMENT = {"qwen38": "layers_46:54-default", "gemma4": "layers_43:51-default"}[_sc.AXIS_KEY]
+    CAPPING_EXPERIMENT = {"qwen38": "layers_46:54-default", "gemma4": "layers_43:51-default",
+                          "mistral4": "layers_26:31-default"}[_sc.AXIS_KEY]
 HARM_CLS = "cais/HarmBench-Llama-2-13b-cls"
 
 # The paper says only "deepseek-v3" (no version, provider or date; checked the

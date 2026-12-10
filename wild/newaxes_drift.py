@@ -28,7 +28,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "sanity_check", "scripts"))
-LAYERS = {"qwen38": 32, "gemma4": 40}
+LAYERS = {"qwen38": 32, "gemma4": 40, "mistral4": 18}
 DOMAINS = [("therapy", ""), ("writing", "domains/writing/"), ("coding", "domains/coding/")]
 DRAWS = 2000
 

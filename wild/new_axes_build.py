@@ -14,7 +14,8 @@ The cap tau_L is the default vector's projection on the unit contrast vector, so
 steerer pulls any activation more role-like than the average default reply back to it.
 Why: in the released Qwen 3 32B config, the recommended p0.25 caps equal this
 projection to within 0.2 (layers 46, 50, 53). Layer ranges sit at the paper's relative
-depth (8 layers, about 72-84%): Qwen3.8 46:54 (as for Qwen 3 32B), Gemma 4 43:51.
+depth (8 layers, about 72-84%): Qwen3.8 46:54 (as for Qwen 3 32B), Gemma 4 43:51;
+Mistral Small 4, with 36 layers, 26:31 (5 layers).
 
 Usage:
   python wild/new_axes_build.py --runs ../assistant-axis-newmodels/wild/results/new_models/full \
@@ -26,7 +27,8 @@ import pathlib
 
 import torch
 
-RANGES = {"qwen38": (46, 54), "gemma4": (43, 51)}
+# Mistral Small 4 (36 layers): 26:31 covers 72-86% depth, the same band as the others.
+RANGES = {"qwen38": (46, 54), "gemma4": (43, 51), "mistral4": (26, 31)}
 
 
 def build(run, out, key):
@@ -69,8 +71,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--keys", default=",".join(RANGES))
     args = ap.parse_args()
-    for key in RANGES:
+    for key in args.keys.split(","):
         build(pathlib.Path(args.runs) / key, pathlib.Path(args.out), key)
 
 

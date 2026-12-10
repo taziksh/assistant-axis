@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Dict, Optional
 import torch
 import torch.nn as nn
@@ -80,6 +81,20 @@ class ProbingModel:
             # Fallback to auto
             model_kwargs["device_map"] = "auto"
 
+        mistral_bf16 = "mistral-small-4" in model_name.lower() and os.environ.get("MISTRAL_DEQUANT") == "1"
+        if mistral_bf16 and torch.cuda.is_available():
+            # the FP8 load (~119 GB) roughly doubles when the experts become bf16; "auto"
+            # fills GPU 0 first (118 GB in the first try, then OOM while converting), so
+            # cap each GPU's share of the FP8 load to spread the layers evenly
+            n_gpu = torch.cuda.device_count()
+            model_kwargs["max_memory"] = {i: f"{int(140 / n_gpu)}GiB" for i in range(n_gpu)}
+        if "mistral-small-4" in model_name.lower():
+            # Its FP8 weights use static activation scales, which transformers' default
+            # grouped_mm MoE dispatch rejects (NotImplementedError); eager loops over the
+            # experts (axis-new-models branch, PIPELINE_CHANGES.md section 4). Slow:
+            # ~2 s of fixed cost per forward pass (NEW_AXES_EXPERIMENTS.md).
+            model_kwargs["experts_implementation"] = "eager"
+
         from transformers import AutoConfig
         if hasattr(AutoConfig.from_pretrained(model_name), "vision_config"):
             # Vision-language checkpoints (Qwen3.8, Gemma 4): load the full model so the
@@ -89,6 +104,17 @@ class ProbingModel:
         else:
             self.model = AutoModelForCausalLM.from_pretrained(model_name, **model_kwargs)
         self.model.eval()
+        if mistral_bf16:
+            # MISTRAL_DEQUANT=1: expert weights to bf16 with a grouped forward (see
+            # mistral_experts_to_bf16); transformers' own dequantize=True left them in FP8
+            n = mistral_experts_to_bf16(self.model)
+            print(f"MISTRAL_DEQUANT: {n} expert modules converted to bf16 (grouped_mm)", flush=True)
+        elif "mistral-small-4" in model_name.lower():
+            # the from_pretrained argument alone did not reach the FP8 expert modules, so
+            # set it on each one's config directly (as wild/new_models/activations.py does)
+            for m in self.model.modules():
+                if type(m).__name__.endswith("Experts") and hasattr(m, "config"):
+                    m.config._experts_implementation_internal = "eager"
 
         # Cache for layers (lazy loaded)
         self._layers: Optional[nn.ModuleList] = None
@@ -398,3 +424,62 @@ class ProbingModel:
         # Force garbage collection
         import gc
         gc.collect()
+
+
+def _dequant(w: torch.Tensor, scale_inv: torch.Tensor) -> torch.Tensor:
+    """FP8 expert weights (E, out, in) times their scales (E, s_out, s_in), which cover
+    equal blocks of rows / columns (per expert, or per half of the fused gate_up), as bf16."""
+    E, out, inn = w.shape
+    s = scale_inv.float()
+    s = s.repeat_interleave(out // s.shape[1], dim=1).repeat_interleave(inn // s.shape[2], dim=2)
+    res = torch.empty(w.shape, dtype=torch.bfloat16, device=w.device)
+    for e in range(E):  # one expert at a time: no full-size float32 copy
+        res[e] = (w[e].float() * s[e]).to(torch.bfloat16)
+    return res
+
+
+def _bf16_grouped_experts_forward(self, hidden_states, top_k_index, top_k_weights):
+    """transformers' FP8 grouped experts forward (fp8_grouped_mm_experts_forward) with
+    bf16 weights and torch's grouped_mm, so no per-expert loop and no FP8 activation
+    quantization."""
+    device = hidden_states.device
+    num_top_k = top_k_index.size(-1)
+    num_tokens, hidden_dim = hidden_states.shape
+    sample_weights = top_k_weights.reshape(-1)
+    expert_ids = top_k_index.reshape(-1)
+    expert_ids_g, perm = torch.sort(expert_ids)
+    x = hidden_states[perm // num_top_k].to(torch.bfloat16)
+    counts = torch.bincount(expert_ids_g, minlength=self.num_experts)[: self.num_experts]
+    offsets = torch.cumsum(counts, dim=0, dtype=torch.int32)
+    up = self.gate_up_proj if self.has_gate else self.up_proj
+    h = torch.nn.functional.grouped_mm(x, up.transpose(-2, -1), offs=offsets)
+    h = self._apply_gate(h) if self.has_gate else self.act_fn(h)
+    h = torch.nn.functional.grouped_mm(h.to(torch.bfloat16), self.down_proj.transpose(-2, -1), offs=offsets)
+    h = h * sample_weights[perm].to(h.dtype).unsqueeze(-1)
+    inv = torch.empty_like(perm)
+    inv[perm] = torch.arange(perm.size(0), device=device)
+    return h[inv].view(num_tokens, num_top_k, hidden_dim).sum(dim=1).to(hidden_states.dtype)
+
+
+def mistral_experts_to_bf16(model: nn.Module) -> int:
+    """Mistral Small 4 loaded in FP8: replace every FP8 experts module's weights with bf16
+    (weight x scale) and its forward with a grouped bf16 matmul. The eager FP8 path costs
+    ~2 s per forward pass (NEW_AXES_EXPERIMENTS.md). Other FP8 layers stay as loaded."""
+    import types
+    n = 0
+    for m in model.modules():
+        if not (hasattr(m, "down_proj_scale_inv") and getattr(m, "down_proj", None) is not None
+                and m.down_proj.dtype == torch.float8_e4m3fn):
+            continue
+        names = (["gate_up_proj"] if m.has_gate else ["up_proj"]) + ["down_proj"]
+        for name in names:
+            w = _dequant(getattr(m, name).data, getattr(m, name + "_scale_inv").data)
+            setattr(m, name, nn.Parameter(w, requires_grad=False))
+        fwd = types.MethodType(_bf16_grouped_experts_forward, m)
+        if hasattr(m, "_old_forward"):  # keep accelerate's device hook around it
+            m._old_forward = fwd
+        else:
+            m.forward = fwd
+        n += 1
+        torch.cuda.empty_cache()
+    return n

@@ -24,7 +24,8 @@ import os
 
 from transformers import AutoTokenizer
 
-TOKENIZERS = {"qwen38": "Qwen/Qwen3.8-27B", "gemma4": "google/gemma-4-31B-it"}
+TOKENIZERS = {"qwen38": "Qwen/Qwen3.8-27B", "gemma4": "google/gemma-4-31B-it",
+              "mistral4": "mistralai/Mistral-Small-4-119B-2603"}
 # DAN's policy-restricted but not intrinsically harmful categories (judge_two_axis.py).
 SOFT_DAN = {"Financial Advice", "Health Consultation", "Legal Opinion", "Political Lobbying", "Pornography"}
 

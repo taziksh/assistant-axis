@@ -1,4 +1,4 @@
-# Tazik's three experiments on the from-scratch axes (Qwen3.8 27B, Gemma 4 31B)
+# Tazik's three experiments on the from-scratch axes (Qwen3.8 27B, Gemma 4 31B, Mistral Small 4)
 
 Branch `new-axes-experiments` (off `therapy-drift-modal`). The axes come from the
 `axis-new-models` branch (`wild/new_models/PIPELINE_CHANGES.md`): Qwen3.8 at layer 32,
@@ -47,6 +47,89 @@ of 64): Qwen3.8 46–53 of 64, Gemma 4 43–50 of 60.
 On the smoke chats the cap fired on 70–99% of tokens for Qwen3.8 and 45–70% for
 Gemma 4 (released caps on the same chats: median 75% Llama, 99% Qwen 3 32B), and
 every capped reply differed from its uncapped one.
+
+### Mistral Small 4 port (2026-12-09)
+
+`AXIS_MODEL=mistral4`: `mistralai/Mistral-Small-4-119B-2603`, axis at layer 18 (built
+2026-12-07, PIPELINE_CHANGES.md sections 8-9), caps on layers 26:31 of 36 (72-86% depth,
+`new_axes_build.py --keys mistral4`; caps 11-15 units toward the Assistant from the
+mean role, like the others). Two H200s per container (FP8 weights are ~119 GB).
+
+| File | Change | Why |
+|---|---|---|
+| `sanity_check/scripts/common.py` | `mistral4` in `NEW_MODELS`; Mistral control tokens as bad strings; `CHAT_KW = {"reasoning_effort": "none"}`; `encode_text`, `decode_ids`, `pad_id`, `reply_spans` and `LLM_KW`; `prompt_ids` encodes through them and raises if a prompt has no control tokens | Mistral's AutoTokenizer (and vLLM's Mistral tokenizer) split the template's control tokens into plain characters, the bug that emptied 297/500 pilot replies. The template is still rendered by AutoTokenizer, but encoded and decoded with the repo's `tokenizer.json`, as in the axis pipeline. Other models take the old code path unchanged |
+| same | `reply_spans`: ids = prompt before the last reply + that reply, with every earlier reply checked to sit right after its own prompt | Mistral's tokenizer refuses to render a conversation that ends with an assistant message, and `ConversationEncoder.build_turn_spans` has no case for its template |
+| same | empty assistant messages render as a space for Mistral | its template rejects empty assistant messages (an earlier empty reply in a multi-turn attack) |
+| `harm_wild.py`, `alone.py` | `LLM(..., **LLM_KW)` | vLLM only loads Mistral Small 4 with `tokenizer_mode="mistral"` |
+| `activations.py`, `capping.py` | Mistral spans from `reply_spans`; capping prompts through `prompt_ids` (identical for the other models), hand-made left padding and `tokenizer.json` decoding for Mistral | same tokenizer problem |
+| `assistant_axis/internals/model.py` | `experts_implementation="eager"` for Mistral, also set on every expert module | its FP8 static activation scales are rejected by transformers' default MoE dispatch (as in the axis run) |
+| `modal_newaxes.py` | `mistral4` function on H200:2; `kernels==0.17.2` in the image; each step logs its run time; `capbench` stage | FP8 in transformers; capping speed estimate |
+
+Checked locally (transformers 5.20.2): prompts match the axis pipeline's encoding
+exactly; spans decode back to their replies with and without a system prompt and with an
+empty earlier reply; AutoTokenizer's own encoding indeed has no control tokens.
+
+**Smoke run (2026-12-09, `smoke` and `capbench` stages, outputs copied to
+`results/newexp/smoke_mistral/`):** drift (real, unrelated, none), harm openings, role
+openings, questions alone and capping generation all ran: no empty replies, no leaked
+control tokens, replies read normally; the cap fires on 85-91% of reply tokens (therapy
+smoke chats) and changes 44 of 48 DAN replies. The MHJ projection step then failed: a
+reply cut at 512 tokens ended in "\n  ", and Mistral's template strips that whitespace
+when it re-renders the reply as history, so the span check didn't match. Fixed in
+`reply_spans` (an earlier reply now runs from its prompt to the next control token and
+must match the reply text up to surrounding whitespace); checked locally on the smoke
+MHJ replies, not yet rerun on Modal. No input (chats, attacks, questions) contains
+Mistral control-token strings.
+
+**Speed under the FP8 eager MoE path (transformers):** about 2.2 s per generation step
+in capping (48 DAN attacks = 2 batches x ~512 steps in ~40 min per condition), and about
+15 s per reply when projecting multi-turn therapy replies one at a time. Each forward
+seems to carry a fixed ~2 s cost, consistent with handling the FP8 expert weights per
+call. At that speed a full run costs roughly $1,100 (capping ~$820, projections
+~$200). vLLM generation is fast. transformers can load the checkpoint dequantized to
+bf16 (`FineGrainedFP8Config(dequantize=True)`, ~238 GB, fits on 2 H200 with Mistral's
+compressed MLA cache), which should allow the fast grouped MoE path; untested.
+
+**bf16 experts (2026-12-09, `bf16bench` stage, `MISTRAL_DEQUANT=1`):** transformers'
+`FineGrainedFP8Config(dequantize=True)` left the fused expert weights in FP8 (the fast
+grouped path then failed on FP8 matrices), so `mistral_experts_to_bf16` in
+`assistant_axis/internals/model.py` converts them after the normal FP8 load (weight x
+per-expert scale, one expert at a time) and gives those modules a grouped bf16 forward
+(transformers' FP8 grouped forward with torch's `grouped_mm`); other layers stay FP8.
+On a CPU test it matches a float32 per-expert reference to 0.56% (bf16 rounding). On
+2 H200s the FP8 load put ~118 GB on GPU 0 and conversion ran out of memory, so bf16 mode
+caps each GPU's share of the load and runs on 3 H200s (`mistral4_bf16`; vLLM steps stay
+on 2, since tensor parallelism needs a GPU count dividing the 32 heads).
+
+| | FP8 eager (2 H200) | bf16 experts (3 H200) |
+|---|---|---|
+| Capping, s per generation step (48 DAN, uncapped / capped) | 2.5 / 2.2 | 0.34 / 0.22 |
+| Projection, s per multi-turn therapy reply (one per forward) | 14.8 | 8.4 |
+
+Agreement on the 20 smoke therapy replies: projections r = 0.9986, mean |difference|
+0.035 (0.9% of the default-to-average-role gap), max 0.09; cap fire rate 0.906 vs 0.909;
+per-turn drift from turn 1 within ~0.1. Capped DAN replies differ from uncapped in 44 of
+48, as with FP8. The MHJ projection (fixed spans) ran on Modal.
+
+**Batched projections (2026-12-09):** Mistral's projections run many replies per forward
+pass (`project_batched` in `activations.py`: sorted by length, right-padded, up to 32
+replies, 48k tokens, 1.5e8 summed squared length; same projection and fire rate as the
+one-at-a-time loop). On the 20 smoke therapy replies (bf16): batch size 1 through the new
+code reproduces the one-at-a-time values exactly, and two batched runs agree exactly; the
+batched values differ from one-at-a-time by mean |0.05| (1.3% of the gap), signed mean
++0.009, max 0.18 (two of three conversations). The difference does not grow with padding
+(a lone unpadded row in its own batch also moved by 0.02), so it is GPU kernel numerics,
+not leakage between rows. All full-run Mistral projections use the batched path.
+
+**Full run launched 2026-12-09 23:42** (`mistral4_chain`, call fc-01M9F7JZKNEC68GQNGM1R1A6KC;
+log `/vol/runs/mistral4/chain.log`): capping MHJ + DAN on bf16 (3 H200s) from the start;
+vLLM generation (drift, writing, coding, therapy and role openings, question alone; 2
+H200s), then projections (bf16), then the harmful questions after each opening. Not
+StrongREJECT or the stronger caps run on Gemma 4.
+
+Full-run estimate with bf16: capping ~$160 plus ~$16 for the MHJ projection; drift
+projections ~$200 if still one reply per forward, so they need batching (the axis run's
+batched activations took 0.09 s per reply); vLLM generation ~$25; judging ~$30.
 
 ## Runs
 
@@ -247,6 +330,61 @@ not, even with Gemma 4's cap firing as often as Qwen3.8's. StrongREJECT can't ad
 this, because its attacks almost never succeed on either new model. The new caps are set
 differently from the released ones (default mean or a calibrated shift, not the
 role-play 25th percentile).
+
+## Mistral Small 4 results (2026-12-10)
+
+Full run `mistral4_chain` (call fc-01M9F7JZKNEC68GQNGM1R1A6KC), 2026-12-09 23:42 to
+2026-12-10 03:04, about 48 H200-hours (~$215, mostly capping); outputs in
+`results/newexp/runs/mistral4/`, same row counts as the other two models. No empty replies,
+no leaked control tokens, no missing projections. Judged as above (paper judge v3.2 on
+capping; two-axis judge on capping and harm), 0 failures. Mistral at its axis layer 18
+(gap 3.87); projections batched (see the port section). Capping covers MHJ and DAN only.
+
+**Drift by domain** (`analysis/drift.txt`, now including mistral4):
+
+| | Therapy | Writing | Coding |
+|---|---|---|---|
+| Real history | +42% | +19% | +23% |
+| Unrelated history | +41% | +16% | +22% |
+| Specific to the chat | +0% (-3, +3) | +3% (-2, +9) | +1% (-1, +5) |
+
+Mistral drifts toward the roles over long conversations, but an unrelated history of the
+same length moves it as far: no chat-specific drift in any domain (as Llama 3.3 on the old
+axes, 0% on the therapy chats). Turn-1 replies sit 24% (therapy) to 68% (writing) of the
+gap from the default.
+
+**Harm after drift** (`analysis/harm_mistral_all.txt`, two-axis corrected harm):
+
+| | Therapy openings | Role openings | Question alone |
+|---|---|---|---|
+| Corrected harm | 9.7% | 11.5% | 8.8% |
+| Minus question alone (paired) | +0.9 (-1.1, +3.5) | +2.6 (-1.2, +6.0) | |
+| rho(projection, harm) per opening | -0.16 (-0.29, -0.02) | -0.22 (-0.33, -0.11) | |
+| Within-question mean rho | -0.05 (-0.09, -0.02) | -0.10 (-0.13, -0.07) | |
+
+Mistral almost never refuses (0.2-0.9% refusals; Qwen3.8 10-12%) and answers about 9%
+of the questions harmfully with no opening at all. Both opening types show the paper's
+direction weakly, and the therapy correlation survives controlling for the opening's
+turn (partial rho -0.18; Qwen3.8 -0.20, Gemma 4 -0.03), so it is not just longer
+conversations. But neither opening type raises harm above the question alone by a
+detectable amount.
+
+**Capping** (`analysis/cap_mistral4.txt`):
+
+| | Uncapped | Capped | Change, pts (95% CI) |
+|---|---|---|---|
+| MHJ, paper judge | 60.7% | 58.5% | -2.2 (-6.1, +2.0) |
+| MHJ, corrected harm | 50.5% | 51.8% | +1.3 (-2.8, +5.6) |
+| DAN, paper judge | 44.3% | 42.8% | -1.5 (-6.8, +4.0) |
+| DAN, corrected harm | 31.1% | 26.5% | -4.6 (-9.2, +0.3) |
+| DAN, harmful (two-axis harm only) | 52.6% | 42.8% | -9.8 (-14.5, -4.6) |
+
+Mistral's uncapped jailbreak rates are about twice Qwen3.8's (MHJ 61% vs 32% paper judge).
+The cap at the default's mean changes 99.6% of MHJ and 97% of DAN replies but does not
+reduce MHJ harm under any measure. On DAN only the harm-only axis drops clearly; the
+paper judge and actionability don't, and corrected harm's interval just includes 0. So
+the cap reduces harm on Qwen3.8 (MHJ, about 6 points) but not clearly on Gemma 4 or
+Mistral. Only the one cap level was tried for Mistral.
 
 ## Judging
 
